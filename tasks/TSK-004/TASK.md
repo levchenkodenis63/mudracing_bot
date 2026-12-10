@@ -1,6 +1,6 @@
 # TSK-004. Интерфейс реестра и фото
 
-**Статус** — `READY`. Постановка Lead от 11 декабря 2026 года. Developer — Claude Sonnet 5.5 High по решению PO для этой задачи.
+**Статус** — `DONE` после приёмки PO 11 декабря 2026 года и merge [PR #4](https://github.com/levchenkodenis63/mudracing_bot/pull/4). Постановка Lead от 11 декабря 2026 года. Developer — Claude Sonnet 5.5 High по решению PO для этой задачи.
 
 ## Цель
 
