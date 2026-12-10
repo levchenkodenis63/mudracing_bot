@@ -13,7 +13,8 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
-    "db:list:local": "wrangler d1 migrations list DB --local"
+    "db:list:local": "wrangler d1 migrations list DB --local",
+    "import:registry": "node --experimental-strip-types --import ./scripts/import/ts-runtime.mjs scripts/import/registry.ts"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.11.1",
