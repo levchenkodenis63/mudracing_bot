@@ -15,6 +15,6 @@
     }
   ],
   "vars": {
-    "APP_TIMEZONE": "UTC"
+    "APP_TIMEZONE": "Europe/Moscow"
   }
 }

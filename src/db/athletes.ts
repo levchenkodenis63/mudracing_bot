@@ -188,16 +188,58 @@ export async function countAthletes(db: D1Database, filter: AthleteFilter): Prom
 
 export const ATHLETE_STATS_SQL = `
 SELECT COUNT(*) AS total,
-       COALESCE(SUM(CASE WHEN photo_file_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS with_photo
+       COALESCE(SUM(CASE WHEN photo_file_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS with_photo,
+       COALESCE(SUM(CASE WHEN birth_day IS NULL THEN 1 ELSE 0 END), 0) AS without_birth_date
   FROM athletes
  WHERE is_active = 1
 `;
 
 export async function readAthleteStats(
   db: D1Database,
-): Promise<{ total: number; withPhoto: number }> {
-  const row = await db.prepare(ATHLETE_STATS_SQL).first<{ total: number; with_photo: number }>();
-  return { total: row?.total ?? 0, withPhoto: row?.with_photo ?? 0 };
+): Promise<{ total: number; withPhoto: number; withoutBirthDate: number }> {
+  const row = await db
+    .prepare(ATHLETE_STATS_SQL)
+    .first<{ total: number; with_photo: number; without_birth_date: number }>();
+  return {
+    total: row?.total ?? 0,
+    withPhoto: row?.with_photo ?? 0,
+    withoutBirthDate: row?.without_birth_date ?? 0,
+  };
+}
+
+/** Активные карточки с датой рождения: одним запросом для календарной подборки. */
+export const LIST_WITH_BIRTH_DATE_SQL = `
+SELECT ${ATHLETE_COLUMNS}
+  FROM athletes
+ WHERE is_active = 1
+   AND birth_day IS NOT NULL
+   AND birth_month IS NOT NULL
+ ORDER BY ${ATHLETE_ORDER_SQL}
+`;
+
+export async function selectAthletesWithBirthDate(db: D1Database): Promise<AthleteRow[]> {
+  const result = await db.prepare(LIST_WITH_BIRTH_DATE_SQL).all<AthleteRow>();
+  return result.results ?? [];
+}
+
+/** Запись фото по ID и ожидаемой версии; архивная карточка не пишется. */
+export const SET_PHOTO_SQL = `
+UPDATE athletes
+   SET photo_file_id = ?,
+       version = version + 1,
+       updated_at = ?
+ WHERE id = ?
+   AND version = ?
+   AND is_active = 1
+`;
+
+export function setPhotoStatement(
+  db: D1Database,
+  values: { photoFileId: string; updatedAt: string; id: string; expectedVersion: number },
+): D1PreparedStatement {
+  return db
+    .prepare(SET_PHOTO_SQL)
+    .bind(values.photoFileId, values.updatedAt, values.id, values.expectedVersion);
 }
 
 export const FIND_ATHLETE_SQL = `

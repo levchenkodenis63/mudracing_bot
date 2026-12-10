@@ -1,5 +1,7 @@
 import type { Env } from './types';
-import { evaluateCallbackContext } from './callback';
+import { authorizeMessage } from './access';
+import { evaluateCallbackContext, parseCallbackData } from './callback';
+import { handleCallback as runCallback, handleMessage as runMessage, type HandlerContext } from './handlers';
 import { logOutcome } from './log';
 import {
   isWellFormedBotToken,
@@ -27,10 +29,14 @@ export const SECRET_HEADER = 'X-Telegram-Bot-Api-Secret-Token';
 /** Практический предел для update: текст, кнопка и метаданные укладываются с запасом. */
 export const MAX_UPDATE_BYTES = 64 * 1024;
 
-export const ACCESS_CLOSED_TEXT =
-  'Доступ закрыт. Обратитесь к ответственному сотруднику комитета';
-export const START_CONFIRMATION_TEXT =
-  'Доступ подтверждён. Личный чат привязан к сотруднику. Меню появится в следующей версии бота.';
+import {
+  ACCESS_CLOSED_TEXT,
+  MENU_KEYBOARD,
+  START_CONFIRMATION_TEXT,
+  TEMP_ERROR_TEXT,
+} from './ui';
+
+export { ACCESS_CLOSED_TEXT, START_CONFIRMATION_TEXT };
 
 function jsonResponse(status: number, body: Record<string, unknown>): Response {
   return new Response(JSON.stringify(body), {
@@ -81,13 +87,91 @@ async function trySweep(env: Env, updateId: string, now: string): Promise<void> 
   }
 }
 
+type IncomingMessage = NonNullable<import('./update').TelegramUpdate['message']>;
+
+function handlerContext(
+  context: UpdateContext,
+  access: { userId: string; chatId: string },
+): HandlerContext {
+  return {
+    db: context.env.DB,
+    client: context.client,
+    chatId: access.chatId,
+    userId: access.userId,
+    now: context.now,
+    timeZone: context.env.APP_TIMEZONE,
+  };
+}
+
+/** Сообщение, кроме `/start`: интерфейс реестра только для допущенного сотрудника. */
+async function handleInterfaceMessage(
+  context: UpdateContext,
+  message: IncomingMessage,
+): Promise<Response> {
+  const { env, client, updateId, ownerToken, now } = context;
+
+  // Допуск читается до регистрации: временный сбой чтения не оставляет маркер update.
+  let access: { userId: string; chatId: string } | null;
+  try {
+    access = await authorizeMessage(env.DB, message);
+  } catch {
+    logOutcome('db_error');
+    return SERVER_ERROR();
+  }
+
+  let results: D1Result[];
+  try {
+    results = await env.DB.batch([registerUpdateStatement(env.DB, { updateId, ownerToken, now })]);
+  } catch {
+    logOutcome('db_error');
+    return SERVER_ERROR();
+  }
+  if (!isRegistered(results[0])) {
+    logOutcome('duplicate');
+    return ACCEPTED();
+  }
+  await trySweep(env, updateId, now);
+
+  if (access === null) {
+    // Команда в личном чате получает нейтральный отказ; остальное игнорируется без данных.
+    const command =
+      message.chat.type === 'private' && (message.text ?? '').trimStart().startsWith('/');
+    if (command) {
+      const reply = await client.sendMessage({ chatId: message.chat.id, text: ACCESS_CLOSED_TEXT });
+      if (!reply.ok) {
+        logOutcome('reply_failed');
+      }
+    }
+    logOutcome(command ? 'access_denied' : 'ignored_event');
+    await finish(env, updateId, ownerToken, command ? 'access_denied' : 'ignored_event');
+    return ACCEPTED();
+  }
+
+  try {
+    await runMessage(handlerContext(context, access), message);
+    logOutcome('handled');
+    await finish(env, updateId, ownerToken, 'handled');
+  } catch {
+    logOutcome('handler_error');
+    await finish(env, updateId, ownerToken, 'handler_error');
+    const reply = await client.sendMessage({ chatId: access.chatId, text: TEMP_ERROR_TEXT });
+    if (!reply.ok) {
+      logOutcome('reply_failed');
+    }
+  }
+  return ACCEPTED();
+}
+
 async function handleMessage(
   context: UpdateContext,
-  message: NonNullable<import('./update').TelegramUpdate['message']>,
+  message: IncomingMessage,
 ): Promise<Response> {
   const { env, client, updateId, ownerToken, now } = context;
   const start = isStartCommand(message.text);
-  const author = start ? resolvePrivateChatAuthor(message) : null;
+  if (!start) {
+    return handleInterfaceMessage(context, message);
+  }
+  const author = resolvePrivateChatAuthor(message);
 
   const statements = [registerUpdateStatement(env.DB, { updateId, ownerToken, now })];
   if (author !== null) {
@@ -125,10 +209,11 @@ async function handleMessage(
   }
 
   const bound = (results[1]?.meta?.changes ?? 0) === 1;
-  const reply = await client.sendMessage({
-    chatId: author.chatId,
-    text: bound ? START_CONFIRMATION_TEXT : ACCESS_CLOSED_TEXT,
-  });
+  const reply = await client.sendMessage(
+    bound
+      ? { chatId: author.chatId, text: START_CONFIRMATION_TEXT, keyboard: MENU_KEYBOARD }
+      : { chatId: author.chatId, text: ACCESS_CLOSED_TEXT },
+  );
   if (!reply.ok) {
     logOutcome('reply_failed');
   }
@@ -168,7 +253,7 @@ async function handleCallback(
   let allowed = false;
   try {
     const evaluation = await evaluateCallbackContext(env.DB, query);
-    allowed = evaluation.allowed;
+    allowed = evaluation.allowed && parseCallbackData(query.data) !== null;
   } catch {
     logOutcome('db_error');
     return SERVER_ERROR();
@@ -203,12 +288,37 @@ async function handleCallback(
 
   await trySweep(env, updateId, now);
 
-  // Техническое подтверждение не раскрывает данных ни при допуске, ни при отказе.
-  const ack = await client.answerCallbackQuery({ callbackQueryId: query.id });
+  // При отказе подтверждение техническое и не раскрывает данных.
+  const command = allowed ? parseCallbackData(query.data) : null;
+  const chat = query.messageChat;
+  let ackText: string | undefined;
+  let failed = false;
+  if (command !== null && chat !== null) {
+    try {
+      ackText = await runCallback(handlerContext(context, { userId: chat.id, chatId: chat.id }), command);
+    } catch {
+      failed = true;
+    }
+  }
+
+  const ack = await client.answerCallbackQuery(
+    ackText === undefined ? { callbackQueryId: query.id } : { callbackQueryId: query.id, text: ackText },
+  );
   if (!ack.ok) {
     logOutcome('reply_failed');
   }
 
+  if (failed) {
+    logOutcome('handler_error');
+    await finish(env, updateId, ownerToken, 'handler_error');
+    if (chat !== null) {
+      const reply = await client.sendMessage({ chatId: chat.id, text: TEMP_ERROR_TEXT });
+      if (!reply.ok) {
+        logOutcome('reply_failed');
+      }
+    }
+    return ACCEPTED();
+  }
   logOutcome(allowed ? 'callback_ack' : 'callback_denied');
   return ACCEPTED();
 }

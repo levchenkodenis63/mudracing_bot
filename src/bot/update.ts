@@ -101,6 +101,48 @@ export interface TelegramMessage {
   chat: TelegramChat;
   author: TelegramAuthor | null;
   text: string | null;
+  /** `photo`: Telegram-фото, `other`: документ и прочие вложения, `null`: вложений нет. */
+  attachment: 'photo' | 'other' | null;
+  /** `file_id` самого крупного размера фото. */
+  photoFileId: string | null;
+  /** Сообщение входит в альбом. */
+  inMediaGroup: boolean;
+}
+
+const OTHER_ATTACHMENT_FIELDS = [
+  'document',
+  'video',
+  'audio',
+  'voice',
+  'animation',
+  'sticker',
+  'video_note',
+] as const;
+
+/** Самый крупный размер фото: по площади, затем по размеру файла. Неверная форма даёт null. */
+function parsePhotoSizes(value: unknown): string | null {
+  if (!Array.isArray(value) || value.length === 0) {
+    return null;
+  }
+  let best: { fileId: string; area: number; size: number } | null = null;
+  for (const item of value) {
+    if (typeof item !== 'object' || item === null) {
+      return null;
+    }
+    const record = item as Record<string, unknown>;
+    const fileId = record.file_id;
+    if (typeof fileId !== 'string' || fileId.length === 0) {
+      return null;
+    }
+    const width = typeof record.width === 'number' ? record.width : 0;
+    const height = typeof record.height === 'number' ? record.height : 0;
+    const size = typeof record.file_size === 'number' ? record.file_size : 0;
+    const area = width * height;
+    if (best === null || area > best.area || (area === best.area && size >= best.size)) {
+      best = { fileId, area, size };
+    }
+  }
+  return best === null ? null : best.fileId;
 }
 
 export function parseMessage(value: unknown): TelegramMessage | null {
@@ -120,7 +162,17 @@ export function parseMessage(value: unknown): TelegramMessage | null {
   if (text === undefined) {
     return null;
   }
-  return { chat, author, text };
+  let photoFileId: string | null = null;
+  let attachment: TelegramMessage['attachment'] = null;
+  if (record.photo !== undefined) {
+    photoFileId = parsePhotoSizes(record.photo);
+    attachment = photoFileId === null ? 'other' : 'photo';
+  }
+  if (attachment === null && OTHER_ATTACHMENT_FIELDS.some((field) => record[field] !== undefined)) {
+    attachment = 'other';
+  }
+  const inMediaGroup = record.media_group_id !== undefined;
+  return { chat, author, text, attachment, photoFileId, inMediaGroup };
 }
 
 /**

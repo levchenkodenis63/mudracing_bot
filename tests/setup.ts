@@ -12,6 +12,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await env.DB.batch([
     env.DB.prepare('DELETE FROM processed_updates'),
+    env.DB.prepare('DELETE FROM bot_sessions'),
     env.DB.prepare('DELETE FROM bot_users'),
   ]);
 });

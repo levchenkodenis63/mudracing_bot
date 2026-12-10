@@ -5,6 +5,8 @@ import {
   readAthleteRowByExternalId,
   readAthleteStats,
   selectAthletePage,
+  selectAthletesWithBirthDate,
+  setPhotoStatement,
   setAthleteActiveStatement,
   updateAthleteStatement,
   type AthleteFilter,
@@ -20,6 +22,7 @@ import type {
   AthleteStats,
   AthleteVersionInput,
   CreateAthleteInput,
+  SetAthletePhotoInput,
   UpdateAthleteInput,
   ValidationIssue,
 } from './types';
@@ -197,6 +200,50 @@ export async function updateAthlete(
   return { ok: true, athlete: await readAthlete(db, input.id) };
 }
 
+const MAX_PHOTO_FILE_ID_LENGTH = 512;
+
+/**
+ * Запись фото условна по ожидаемой версии: из двух параллельных записей проходит одна.
+ * Остальные поля карточки не меняются, архивная карточка не пишется.
+ */
+export async function setAthletePhoto(
+  db: D1Database,
+  input: SetAthletePhotoInput,
+): Promise<AthleteResult> {
+  if (!isValidVersion(input.expectedVersion)) {
+    return invalid(['version_invalid']);
+  }
+  const fileId = input.photoFileId;
+  if (
+    typeof fileId !== 'string' ||
+    fileId.length === 0 ||
+    fileId.length > MAX_PHOTO_FILE_ID_LENGTH ||
+    /[\u0000-\u001F\u007F\s]/.test(fileId)
+  ) {
+    return invalid(['photo_file_id_invalid']);
+  }
+  const now = validateTimestamp(input.now);
+  if (!now.ok) {
+    return invalid(now.issues);
+  }
+
+  const result = await setPhotoStatement(db, {
+    photoFileId: fileId,
+    updatedAt: now.value,
+    id: input.id,
+    expectedVersion: input.expectedVersion,
+  }).run();
+
+  if ((result.meta?.changes ?? 0) !== 1) {
+    return resolveWriteMiss(db, {
+      id: input.id,
+      expectedVersion: input.expectedVersion,
+      action: 'update',
+    });
+  }
+  return { ok: true, athlete: await readAthlete(db, input.id) };
+}
+
 export async function archiveAthlete(
   db: D1Database,
   input: AthleteVersionInput,
@@ -302,6 +349,12 @@ export async function listArchivedAthletes(
 
 /** Статистика активных карточек: в пустой базе нули. */
 export async function getAthleteStats(db: D1Database): Promise<AthleteStats> {
-  const { total, withPhoto } = await readAthleteStats(db);
-  return { total, withPhoto, withoutPhoto: total - withPhoto };
+  const { total, withPhoto, withoutBirthDate } = await readAthleteStats(db);
+  return { total, withPhoto, withoutPhoto: total - withPhoto, withoutBirthDate };
+}
+
+/** Активные карточки с датой рождения для календарной подборки: один запрос. */
+export async function listAthletesWithBirthDate(db: D1Database): Promise<Athlete[]> {
+  const rows = await selectAthletesWithBirthDate(db);
+  return rows.map((row: AthleteRow) => toAthlete(row));
 }

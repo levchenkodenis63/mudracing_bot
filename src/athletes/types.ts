@@ -30,6 +30,8 @@ export interface AthleteStats {
   total: number;
   withPhoto: number;
   withoutPhoto: number;
+  /** Активные карточки без даты рождения. */
+  withoutBirthDate: number;
 }
 
 export type ValidationIssue =
@@ -44,6 +46,7 @@ export type ValidationIssue =
   | 'external_id_invalid'
   | 'external_id_too_long'
   | 'version_invalid'
+  | 'photo_file_id_invalid'
   | 'timestamp_invalid';
 
 /**
@@ -97,6 +100,14 @@ export interface UpdateAthleteInput {
 export interface AthleteVersionInput {
   id: string;
   expectedVersion: number;
+  now?: string;
+}
+
+export interface SetAthletePhotoInput {
+  id: string;
+  expectedVersion: number;
+  /** Telegram `file_id` самого крупного размера фото. */
+  photoFileId: string;
   now?: string;
 }
 

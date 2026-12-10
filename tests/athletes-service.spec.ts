@@ -84,7 +84,7 @@ describe('K2. Доменная валидация карточки', () => {
     if (noLast.kind === 'invalid_input') {
       expect(noLast.issues).toContain('last_name_required');
     }
-    expect(await getAthleteStats(env.DB)).toEqual({ total: 0, withPhoto: 0, withoutPhoto: 0 });
+    expect(await getAthleteStats(env.DB)).toEqual({ total: 0, withPhoto: 0, withoutPhoto: 0, withoutBirthDate: 0 });
   });
 
   it('принимает дату одним полем в формате ДД.ММ', async () => {
@@ -132,7 +132,7 @@ describe('K2. Доменная валидация карточки', () => {
       }
     }
 
-    expect(await getAthleteStats(env.DB)).toEqual({ total: 0, withPhoto: 0, withoutPhoto: 0 });
+    expect(await getAthleteStats(env.DB)).toEqual({ total: 0, withPhoto: 0, withoutPhoto: 0, withoutBirthDate: 0 });
   });
 
   it('отклоняет прежний ввод через раздельные поля дня и месяца', async () => {
@@ -144,7 +144,7 @@ describe('K2. Доменная валидация карточки', () => {
       throw new Error('ожидался отказ раздельного ввода при создании');
     }
     expect(createError.issues).toContain('birth_date_split_fields');
-    expect(await getAthleteStats(env.DB)).toEqual({ total: 0, withPhoto: 0, withoutPhoto: 0 });
+    expect(await getAthleteStats(env.DB)).toEqual({ total: 0, withPhoto: 0, withoutPhoto: 0, withoutBirthDate: 0 });
 
     const card = await create({ firstName: 'Иван', lastName: 'Петров', birthDate: '05.02' });
     const legacyUpdate = {
@@ -364,7 +364,7 @@ describe('K3. Списки, поиск и статистика', () => {
   });
 
   it('возвращает статистику активных карточек и нули в пустой базе', async () => {
-    expect(await getAthleteStats(env.DB)).toEqual({ total: 0, withPhoto: 0, withoutPhoto: 0 });
+    expect(await getAthleteStats(env.DB)).toEqual({ total: 0, withPhoto: 0, withoutPhoto: 0, withoutBirthDate: 0 });
 
     const withPhoto = await create({ firstName: 'С', lastName: 'Фото' });
     await create({ firstName: 'Без', lastName: 'Фото' });
@@ -374,6 +374,7 @@ describe('K3. Списки, поиск и статистика', () => {
       total: 2,
       withPhoto: 1,
       withoutPhoto: 1,
+      withoutBirthDate: 2,
     });
   });
 
@@ -556,7 +557,7 @@ describe('K5. Обратимая архивация', () => {
     expect((await listAthletes(env.DB)).total).toBe(0);
     expect((await searchAthletes(env.DB, { query: 'Иван' })).total).toBe(0);
     expect((await listAthletesWithoutPhoto(env.DB)).total).toBe(0);
-    expect(await getAthleteStats(env.DB)).toEqual({ total: 0, withPhoto: 0, withoutPhoto: 0 });
+    expect(await getAthleteStats(env.DB)).toEqual({ total: 0, withPhoto: 0, withoutPhoto: 0, withoutBirthDate: 0 });
 
     const archivePage = await listArchivedAthletes(env.DB);
     expect(archivePage.items.map((item) => item.id)).toEqual([card.id]);
