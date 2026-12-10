@@ -8,6 +8,34 @@ import type { InlineKeyboard } from './telegram';
 
 export const ACCESS_CLOSED_TEXT =
   'Доступ закрыт. Обратитесь к ответственному сотруднику комитета';
+/**
+ * Отказ на `/start`: показывается только ID самого автора, чтобы он мог
+ * передать его администратору. Остальным отказам хватает текста без ID.
+ */
+export function accessClosedWithIdText(userId: string): string {
+  return `${ACCESS_CLOSED_TEXT}. Ваш Telegram ID: ${userId}`;
+}
+
+export const ADMIN_HELP_TEXT = [
+  'Команды администратора:',
+  '/users — список сотрудников',
+  '/adduser <id> — выдать доступ и включить подписку',
+  '/deluser <id> — отозвать доступ и подписку',
+  '/sub <id> — включить подписку',
+  '/unsub <id> — выключить подписку',
+].join('\n');
+export const ADMIN_ID_HINT_TEXT =
+  'Укажите Telegram ID цифрами, например /adduser 123456789';
+export const USERS_EMPTY_TEXT = 'Сотрудников нет';
+export const USERS_TITLE = 'Сотрудники:';
+export const ADD_USER_TEXT =
+  'Доступ выдан, подписка включена. Пользователь должен отправить боту /start';
+export const DELETE_USER_TEXT = 'Доступ и подписка отозваны';
+export const USER_NOT_FOUND_TEXT = 'Пользователь не найден';
+export const SUBSCRIBED_TEXT = 'Подписка включена';
+export const UNSUBSCRIBED_TEXT = 'Подписка выключена';
+export const SUBSCRIBE_INACTIVE_TEXT =
+  'Пользователь отключён: сначала выдайте доступ командой /adduser';
 export const START_CONFIRMATION_TEXT =
   'Доступ подтверждён. Личный чат привязан к сотруднику. Выберите действие.';
 export const MENU_TEXT = 'Главное меню. Выберите действие.';

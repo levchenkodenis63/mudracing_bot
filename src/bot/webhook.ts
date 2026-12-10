@@ -1,5 +1,6 @@
 import type { Env } from './types';
 import { authorizeMessage } from './access';
+import { isAdminUser, parseAdminCommand, runAdminCommand, type AdminRequest } from './admins';
 import { evaluateCallbackContext, parseCallbackData } from './callback';
 import { handleCallback as runCallback, handleMessage as runMessage, type HandlerContext } from './handlers';
 import { logOutcome } from './log';
@@ -34,6 +35,7 @@ import {
   MENU_KEYBOARD,
   START_CONFIRMATION_TEXT,
   TEMP_ERROR_TEXT,
+  accessClosedWithIdText,
 } from './ui';
 
 export { ACCESS_CLOSED_TEXT, START_CONFIRMATION_TEXT };
@@ -162,6 +164,53 @@ async function handleInterfaceMessage(
   return ACCEPTED();
 }
 
+/**
+ * Команда администратора: регистрация update до записи, затем операция.
+ * Список администраторов берётся из окружения, поэтому чтения до регистрации нет.
+ * Сбой D1 после регистрации даёт текст временной ошибки без повторной записи.
+ */
+async function handleAdminMessage(
+  context: UpdateContext,
+  chatId: string,
+  request: AdminRequest,
+): Promise<Response> {
+  const { env, client, updateId, ownerToken, now } = context;
+
+  let results: D1Result[];
+  try {
+    results = await env.DB.batch([registerUpdateStatement(env.DB, { updateId, ownerToken, now })]);
+  } catch {
+    logOutcome('db_error');
+    return SERVER_ERROR();
+  }
+  if (!isRegistered(results[0])) {
+    logOutcome('duplicate');
+    return ACCEPTED();
+  }
+  await trySweep(env, updateId, now);
+
+  let text: string;
+  try {
+    text = await runAdminCommand({ db: env.DB, now }, request);
+  } catch {
+    logOutcome('handler_error');
+    await finish(env, updateId, ownerToken, 'handler_error');
+    const reply = await client.sendMessage({ chatId, text: TEMP_ERROR_TEXT });
+    if (!reply.ok) {
+      logOutcome('reply_failed');
+    }
+    return ACCEPTED();
+  }
+
+  const reply = await client.sendMessage({ chatId, text });
+  if (!reply.ok) {
+    logOutcome('reply_failed');
+  }
+  logOutcome('admin_command');
+  await finish(env, updateId, ownerToken, 'admin_command');
+  return ACCEPTED();
+}
+
 async function handleMessage(
   context: UpdateContext,
   message: IncomingMessage,
@@ -169,6 +218,15 @@ async function handleMessage(
   const { env, client, updateId, ownerToken, now } = context;
   const start = isStartCommand(message.text);
   if (!start) {
+    // Административные команды принимаются только от администратора в его личном чате.
+    // Для остальных они остаются неизвестной командой по правилам TSK-004.
+    const adminRequest = parseAdminCommand(message.text);
+    if (adminRequest !== null) {
+      const author = resolvePrivateChatAuthor(message);
+      if (author !== null && isAdminUser(env.ADMIN_USER_IDS, author.userId)) {
+        return handleAdminMessage(context, author.chatId, adminRequest);
+      }
+    }
     return handleInterfaceMessage(context, message);
   }
   const author = resolvePrivateChatAuthor(message);
@@ -212,7 +270,7 @@ async function handleMessage(
   const reply = await client.sendMessage(
     bound
       ? { chatId: author.chatId, text: START_CONFIRMATION_TEXT, keyboard: MENU_KEYBOARD }
-      : { chatId: author.chatId, text: ACCESS_CLOSED_TEXT },
+      : { chatId: author.chatId, text: accessClosedWithIdText(author.userId) },
   );
   if (!reply.ok) {
     logOutcome('reply_failed');

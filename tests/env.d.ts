@@ -11,6 +11,7 @@ declare namespace Cloudflare {
     TELEGRAM_BOT_TOKEN: string;
     TELEGRAM_WEBHOOK_SECRET: string;
     APP_TIMEZONE: string;
+    ADMIN_USER_IDS: string;
     TEST_MIGRATIONS: import('@cloudflare/vitest-plugin').D1Migration[];
   }
 }

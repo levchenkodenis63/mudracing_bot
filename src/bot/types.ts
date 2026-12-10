@@ -4,6 +4,8 @@ export interface Env {
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_WEBHOOK_SECRET?: string;
   APP_TIMEZONE?: string;
+  /** Telegram ID администраторов через запятую; значение не хранится в Git. */
+  ADMIN_USER_IDS?: string;
 }
 
 export interface BotUserRow {

@@ -73,6 +73,7 @@ export type UpdateOutcome =
   | 'ignored_event'
   | 'callback_ack'
   | 'callback_denied'
+  | 'admin_command'
   | 'handled'
   | 'handler_error';
 
