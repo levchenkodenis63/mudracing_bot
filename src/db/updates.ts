@@ -72,7 +72,9 @@ export type UpdateOutcome =
   | 'ignored_chat'
   | 'ignored_event'
   | 'callback_ack'
-  | 'callback_denied';
+  | 'callback_denied'
+  | 'handled'
+  | 'handler_error';
 
 export interface RegisterUpdateInput {
   updateId: string;

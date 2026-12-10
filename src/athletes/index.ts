@@ -10,9 +10,11 @@ export {
   getAthleteStats,
   listArchivedAthletes,
   listAthletes,
+  listAthletesWithBirthDate,
   listAthletesWithoutPhoto,
   restoreAthlete,
   searchAthletes,
+  setAthletePhoto,
   updateAthlete,
 } from './service';
 
@@ -35,6 +37,7 @@ export type {
   AthleteStats,
   AthleteVersionInput,
   CreateAthleteInput,
+  SetAthletePhotoInput,
   UpdateAthleteInput,
   ValidationIssue,
 } from './types';

@@ -1,6 +1,6 @@
 /**
  * Минимальный клиент Telegram Bot API на стандартном fetch.
- * Нужны только sendMessage и answerCallbackQuery: тайм-аут, проверка HTTP-статуса и поля ok.
+ * Нужны sendMessage, sendPhoto и answerCallbackQuery: тайм-аут, проверка HTTP-статуса и поля ok.
  * URL с токеном, тело update и Telegram ID в сообщения об ошибках не попадают.
  */
 
@@ -10,8 +10,27 @@ export type TelegramResult =
   | { ok: true }
   | { ok: false; code: TelegramErrorCode };
 
+export interface InlineButton {
+  text: string;
+  /** Короткий технический идентификатор действия, до 64 байт. */
+  data: string;
+}
+
+/** Строки inline-кнопок. */
+export type InlineKeyboard = InlineButton[][];
+
 export interface TelegramClient {
-  sendMessage(input: { chatId: string; text: string }): Promise<TelegramResult>;
+  sendMessage(input: {
+    chatId: string;
+    text: string;
+    keyboard?: InlineKeyboard;
+  }): Promise<TelegramResult>;
+  sendPhoto(input: {
+    chatId: string;
+    photo: string;
+    caption?: string;
+    keyboard?: InlineKeyboard;
+  }): Promise<TelegramResult>;
   answerCallbackQuery(input: { callbackQueryId: string; text?: string }): Promise<TelegramResult>;
 }
 
@@ -24,6 +43,14 @@ export interface TelegramClientOptions {
   timeoutMs?: number;
   /** Подмена исходящего fetch в тестах; по умолчанию используется глобальный fetch. */
   fetchImpl?: typeof fetch;
+}
+
+function replyMarkup(keyboard: InlineKeyboard): Record<string, unknown> {
+  return {
+    inline_keyboard: keyboard.map((row) =>
+      row.map((button) => ({ text: button.text, callback_data: button.data })),
+    ),
+  };
 }
 
 export function createTelegramClient(options: TelegramClientOptions): TelegramClient {
@@ -66,7 +93,21 @@ export function createTelegramClient(options: TelegramClientOptions): TelegramCl
 
   return {
     sendMessage(input) {
-      return call('sendMessage', { chat_id: input.chatId, text: input.text });
+      const payload: Record<string, unknown> = { chat_id: input.chatId, text: input.text };
+      if (input.keyboard !== undefined) {
+        payload.reply_markup = replyMarkup(input.keyboard);
+      }
+      return call('sendMessage', payload);
+    },
+    sendPhoto(input) {
+      const payload: Record<string, unknown> = { chat_id: input.chatId, photo: input.photo };
+      if (input.caption !== undefined) {
+        payload.caption = input.caption;
+      }
+      if (input.keyboard !== undefined) {
+        payload.reply_markup = replyMarkup(input.keyboard);
+      }
+      return call('sendPhoto', payload);
     },
     answerCallbackQuery(input) {
       const payload: Record<string, unknown> = { callback_query_id: input.callbackQueryId };
