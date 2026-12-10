@@ -1,6 +1,6 @@
 # TSK-007. Управление доступом и подпиской в боте
 
-**Статус** — `PO_ACCEPTANCE`: ревью `APPROVED` на `f37697a`, см. [REVIEW.md](REVIEW.md). Постановка Lead от 11 декабря 2026 года. Developer — Claude Sonnet 5.5 High по решению PO.
+**Статус** — `DONE` после приёмки PO 11 декабря 2026 года и merge [PR #5](https://github.com/levchenkodenis63/mudracing_bot/pull/5). Ревью `APPROVED`, см. [REVIEW.md](REVIEW.md). Постановка Lead от 11 декабря 2026 года.
 
 ## Цель
 
