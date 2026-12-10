@@ -15,7 +15,13 @@ import {
   searchAthletes,
   updateAthlete,
 } from '../src/athletes';
-import type { Athlete, AthleteError, AthleteResult, CreateAthleteInput } from '../src/athletes';
+import type {
+  Athlete,
+  AthleteError,
+  AthleteResult,
+  CreateAthleteInput,
+  UpdateAthleteInput,
+} from '../src/athletes';
 import { updateAthleteStatement } from '../src/db/athletes';
 import { stubTelegram } from './helpers';
 
@@ -26,6 +32,7 @@ import { stubTelegram } from './helpers';
 
 const NOW = '2026-12-10T09:00:00.000Z';
 const LATER = '2026-12-11T09:00:00.000Z';
+const LATEST = '2026-12-12T09:00:00.000Z';
 
 async function create(input: CreateAthleteInput): Promise<Athlete> {
   const result = await createAthlete(env.DB, input);
@@ -80,51 +87,81 @@ describe('K2. Доменная валидация карточки', () => {
     expect(await getAthleteStats(env.DB)).toEqual({ total: 0, withPhoto: 0, withoutPhoto: 0 });
   });
 
-  it('принимает отсутствие даты и 29.02', async () => {
+  it('принимает дату одним полем в формате ДД.ММ', async () => {
     const noDate = await create({ firstName: 'Без', lastName: 'Даты' });
     expect(noDate.birthDay).toBeNull();
     expect(noDate.birthMonth).toBeNull();
 
-    const leap = await create({
-      firstName: 'Високосный',
-      lastName: 'День',
-      birthDay: 29,
-      birthMonth: 2,
-    });
+    const spring = await create({ firstName: 'Весна', lastName: 'Дата', birthDate: '05.02' });
+    expect(spring.birthDay).toBe(5);
+    expect(spring.birthMonth).toBe(2);
+
+    const leap = await create({ firstName: 'Високосный', lastName: 'День', birthDate: '29.02' });
     expect(leap.birthDay).toBe(29);
     expect(leap.birthMonth).toBe(2);
   });
 
-  it('отклоняет частичную и неверную дату', async () => {
-    const partial = failure(
-      await createAthlete(env.DB, { firstName: 'Иван', lastName: 'Петров', birthDay: 15 }),
-    );
-    if (partial.kind === 'invalid_input') {
-      expect(partial.issues).toContain('birth_date_partial');
-    }
-
-    const cases: Array<{ day: number | null; month: number | null; issue: string }> = [
-      { day: 31, month: 4, issue: 'birth_date_invalid' },
-      { day: 30, month: 2, issue: 'birth_date_invalid' },
-      { day: 0, month: 5, issue: 'birth_day_invalid' },
-      { day: 5, month: 13, issue: 'birth_month_invalid' },
-      { day: 1.5, month: 5, issue: 'birth_day_invalid' },
+  it('отклоняет неверный формат и невозможные даты', async () => {
+    const badFormat = [
+      '5.2',
+      '05/02',
+      '05.02.2000',
+      ' 05.02',
+      '05.02 ',
+      '05. 02',
+      '0502',
+      '05-02',
+      '',
     ];
-    for (const item of cases) {
+    for (const birthDate of badFormat) {
       const error = failure(
-        await createAthlete(env.DB, {
-          firstName: 'Иван',
-          lastName: 'Петров',
-          birthDay: item.day,
-          birthMonth: item.month,
-        }),
+        await createAthlete(env.DB, { firstName: 'Иван', lastName: 'Петров', birthDate }),
       );
-      if (error.kind === 'invalid_input') {
-        expect(error.issues, JSON.stringify(item)).toContain(item.issue);
-      } else {
-        throw new Error(`ожидался неверный ввод: ${JSON.stringify(item)}`);
+      if (error.kind !== 'invalid_input' || !error.issues.includes('birth_date_format')) {
+        throw new Error(`ожидался отказ формата: ${JSON.stringify(birthDate)}`);
       }
     }
+
+    const badCalendar = ['31.04', '30.02', '00.05', '05.13', '32.01'];
+    for (const birthDate of badCalendar) {
+      const error = failure(
+        await createAthlete(env.DB, { firstName: 'Иван', lastName: 'Петров', birthDate }),
+      );
+      if (error.kind !== 'invalid_input' || !error.issues.includes('birth_date_invalid')) {
+        throw new Error(`ожидался отказ календаря: ${JSON.stringify(birthDate)}`);
+      }
+    }
+
+    expect(await getAthleteStats(env.DB)).toEqual({ total: 0, withPhoto: 0, withoutPhoto: 0 });
+  });
+
+  it('отклоняет прежний ввод через раздельные поля дня и месяца', async () => {
+    const legacyCreate = { firstName: 'Иван', lastName: 'Петров', birthDay: 5, birthMonth: 2 };
+    const createError = failure(
+      await createAthlete(env.DB, legacyCreate as unknown as CreateAthleteInput),
+    );
+    if (createError.kind !== 'invalid_input') {
+      throw new Error('ожидался отказ раздельного ввода при создании');
+    }
+    expect(createError.issues).toContain('birth_date_split_fields');
+    expect(await getAthleteStats(env.DB)).toEqual({ total: 0, withPhoto: 0, withoutPhoto: 0 });
+
+    const card = await create({ firstName: 'Иван', lastName: 'Петров', birthDate: '05.02' });
+    const legacyUpdate = {
+      id: card.id,
+      expectedVersion: card.version,
+      birthDay: 6,
+      birthMonth: 3,
+    };
+    const updateError = failure(
+      await updateAthlete(env.DB, legacyUpdate as unknown as UpdateAthleteInput),
+    );
+    if (updateError.kind !== 'invalid_input') {
+      throw new Error('ожидался отказ раздельного ввода при правке');
+    }
+    expect(updateError.issues).toContain('birth_date_split_fields');
+    expect(await readVersion(card.id)).toBe(card.version);
+    expect((await getAthlete(env.DB, card.id))?.birthDay).toBe(5);
   });
 
   it('хранит служебные даты в UTC и не меняет дату создания при правке', async () => {
@@ -185,32 +222,62 @@ describe('K2. Доменная валидация карточки', () => {
     expect(await readVersion(second.id)).toBe(card.version);
   });
 
-  it('очищает день и месяц только парой', async () => {
+  it('сохраняет дату без поля birthDate, заменяет целиком и очищает через null', async () => {
     const card = await create({
       firstName: 'Иван',
       lastName: 'Петров',
-      birthDay: 5,
-      birthMonth: 5,
+      birthDate: '05.05',
+      now: NOW,
     });
 
-    const partial = failure(
+    const renamed = await updateAthlete(env.DB, {
+      id: card.id,
+      expectedVersion: card.version,
+      firstName: 'Иоанн',
+      now: LATER,
+    });
+    if (!renamed.ok) {
+      throw new Error('ожидалась правка без смены даты');
+    }
+    expect(renamed.athlete.birthDay).toBe(5);
+    expect(renamed.athlete.birthMonth).toBe(5);
+    expect(renamed.athlete.updatedAt).toBe(LATER);
+
+    const replaced = await updateAthlete(env.DB, {
+      id: card.id,
+      expectedVersion: renamed.athlete.version,
+      birthDate: '29.02',
+      now: LATER,
+    });
+    if (!replaced.ok) {
+      throw new Error('ожидалась замена даты');
+    }
+    expect(replaced.athlete.birthDay).toBe(29);
+    expect(replaced.athlete.birthMonth).toBe(2);
+
+    const invalid = failure(
       await updateAthlete(env.DB, {
         id: card.id,
-        expectedVersion: card.version,
-        birthDay: null,
-        now: LATER,
+        expectedVersion: replaced.athlete.version,
+        birthDate: '31.04',
+        now: LATEST,
       }),
     );
-    if (partial.kind === 'invalid_input') {
-      expect(partial.issues).toContain('birth_date_partial');
+    if (invalid.kind === 'invalid_input') {
+      expect(invalid.issues).toContain('birth_date_invalid');
+    } else {
+      throw new Error('ожидался отказ невозможной даты при правке');
     }
-    expect(await readVersion(card.id)).toBe(card.version);
+    const unchanged = await getAthlete(env.DB, card.id);
+    expect(unchanged?.birthDay).toBe(29);
+    expect(unchanged?.birthMonth).toBe(2);
+    expect(unchanged?.version).toBe(replaced.athlete.version);
+    expect(unchanged?.updatedAt).toBe(LATER);
 
     const cleared = await updateAthlete(env.DB, {
       id: card.id,
-      expectedVersion: card.version,
-      birthDay: null,
-      birthMonth: null,
+      expectedVersion: replaced.athlete.version,
+      birthDate: null,
       now: LATER,
     });
     if (!cleared.ok) {
@@ -333,8 +400,7 @@ describe('K4. Правка и контроль версии', () => {
       firstName: 'Иван',
       lastName: 'Петров',
       middleName: 'Иванович',
-      birthDay: 5,
-      birthMonth: 5,
+      birthDate: '05.05',
       now: NOW,
     });
     await setPhoto(card.id, 'synthetic-photo-id');
@@ -467,8 +533,7 @@ describe('K5. Обратимая архивация', () => {
     const card = await create({
       firstName: 'Иван',
       lastName: 'Петров',
-      birthDay: 5,
-      birthMonth: 5,
+      birthDate: '05.05',
       now: NOW,
     });
     await setPhoto(card.id, 'synthetic-photo-id');

@@ -97,31 +97,47 @@ function readName(
   return normalized;
 }
 
+/** Строгий формат ввода даты рождения: ровно `ДД.ММ` с ведущими нулями. */
+const BIRTH_DATE_PATTERN = /^(\d{2})\.(\d{2})$/;
+
+/**
+ * Дата рождения принимается только целиком и только в формате `ДД.ММ`.
+ * Отклоняются одиночные цифры (`5.2`), другой разделитель (`05/02`),
+ * год (`05.02.2000`), пробелы и невозможные даты (`31.04`).
+ * В D1 по-прежнему сохраняются только день и месяц.
+ */
 function readBirthDate(
-  day: number | null,
-  month: number | null,
+  value: string | null | undefined,
   issues: ValidationIssue[],
 ): { day: number | null; month: number | null } {
-  const dayValid = day === null || (typeof day === 'number' && Number.isInteger(day));
-  const monthValid = month === null || (typeof month === 'number' && Number.isInteger(month));
-
-  if (!dayValid || (day !== null && (day < 1 || day > 31))) {
-    issues.push('birth_day_invalid');
+  if (value === undefined || value === null) {
+    return { day: null, month: null };
   }
-  if (!monthValid || (month !== null && (month < 1 || month > 12))) {
-    issues.push('birth_month_invalid');
+  if (typeof value !== 'string') {
+    issues.push('birth_date_format');
+    return { day: null, month: null };
   }
-  if (!dayValid || !monthValid) {
-    return { day, month };
+  const match = BIRTH_DATE_PATTERN.exec(value);
+  if (match === null) {
+    issues.push('birth_date_format');
+    return { day: null, month: null };
   }
-  if ((day === null) !== (month === null)) {
-    issues.push('birth_date_partial');
-    return { day, month };
-  }
-  if (day !== null && month !== null && !isValidBirthDate(day, month)) {
+  const day = Number(match[1]);
+  const month = Number(match[2]);
+  if (!isValidBirthDate(day, month)) {
     issues.push('birth_date_invalid');
+    return { day: null, month: null };
   }
   return { day, month };
+}
+
+/** Прежний ввод через раздельные поля дня и месяца больше не принимается. */
+const SPLIT_BIRTH_FIELDS = ['birthDay', 'birthMonth'] as const;
+
+function readSplitBirthFields(input: object): ValidationIssue[] {
+  const record = input as Record<string, unknown>;
+  const present = SPLIT_BIRTH_FIELDS.some((field) => record[field] !== undefined);
+  return present ? ['birth_date_split_fields'] : [];
 }
 
 function readExternalId(
@@ -150,7 +166,7 @@ function readExternalId(
 export function validateCreateFields(
   input: CreateAthleteInput,
 ): ValidationOutcome<AthleteFields> {
-  const issues: ValidationIssue[] = [];
+  const issues: ValidationIssue[] = readSplitBirthFields(input);
 
   const firstName = readName(input.firstName, issues, {
     required: 'first_name_required',
@@ -163,7 +179,7 @@ export function validateCreateFields(
   const middleName = readName(input.middleName, issues, {
     tooLong: 'middle_name_too_long',
   });
-  const birth = readBirthDate(input.birthDay ?? null, input.birthMonth ?? null, issues);
+  const birth = readBirthDate(input.birthDate, issues);
   const externalId = readExternalId(input.externalId, issues);
 
   if (issues.length > 0) {
@@ -184,13 +200,14 @@ export function validateCreateFields(
 
 /**
  * Частичная правка: отсутствующее поле берётся из текущей карточки.
- * `null` очищает необязательное поле. День и месяц очищаются только парой.
+ * `null` очищает необязательное поле. Отсутствие `birthDate` сохраняет
+ * прежнюю дату, `birthDate: null` очищает день и месяц вместе.
  */
 export function mergeUpdateFields(
   current: AthleteFields,
   input: UpdateAthleteInput,
 ): ValidationOutcome<AthleteFields> {
-  const issues: ValidationIssue[] = [];
+  const issues: ValidationIssue[] = readSplitBirthFields(input);
 
   const firstName =
     input.firstName === undefined
@@ -213,11 +230,10 @@ export function mergeUpdateFields(
           tooLong: 'middle_name_too_long',
         });
 
-  const birth = readBirthDate(
-    input.birthDay === undefined ? current.birthDay : input.birthDay,
-    input.birthMonth === undefined ? current.birthMonth : input.birthMonth,
-    issues,
-  );
+  const birth =
+    input.birthDate === undefined
+      ? { day: current.birthDay, month: current.birthMonth }
+      : readBirthDate(input.birthDate, issues);
 
   const externalId =
     input.externalId === undefined ? current.externalId : readExternalId(input.externalId, issues);

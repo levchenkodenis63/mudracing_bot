@@ -38,10 +38,9 @@ export type ValidationIssue =
   | 'last_name_required'
   | 'last_name_too_long'
   | 'middle_name_too_long'
-  | 'birth_date_partial'
-  | 'birth_day_invalid'
-  | 'birth_month_invalid'
+  | 'birth_date_format'
   | 'birth_date_invalid'
+  | 'birth_date_split_fields'
   | 'external_id_invalid'
   | 'external_id_too_long'
   | 'version_invalid'
@@ -68,8 +67,11 @@ export interface CreateAthleteInput {
   firstName: string;
   lastName: string;
   middleName?: string | null;
-  birthDay?: number | null;
-  birthMonth?: number | null;
+  /**
+   * Дата рождения одним полем строго `ДД.ММ`, например `05.02`.
+   * Отсутствие поля означает неизвестную дату; год не принимается.
+   */
+  birthDate?: string | null;
   /** Внешний ID утверждённого реестра: точная строка, без преобразований. */
   externalId?: string | null;
   /** Служебное время UTC; в обычной работе не задаётся. */
@@ -78,7 +80,8 @@ export interface CreateAthleteInput {
 
 /**
  * Частичная правка: отсутствующее поле не меняется, `null` очищает
- * необязательное поле. Очистка даты требует явно очистить и день, и месяц.
+ * необязательное поле. Дата передаётся целиком в поле `birthDate`;
+ * `null` очищает день и месяц вместе.
  */
 export interface UpdateAthleteInput {
   id: string;
@@ -86,8 +89,7 @@ export interface UpdateAthleteInput {
   firstName?: string;
   lastName?: string;
   middleName?: string | null;
-  birthDay?: number | null;
-  birthMonth?: number | null;
+  birthDate?: string | null;
   externalId?: string | null;
   now?: string;
 }
