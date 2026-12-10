@@ -11,6 +11,7 @@ export type LogOutcome =
   | 'ignored_chat'
   | 'callback_ack'
   | 'callback_denied'
+  | 'admin_command'
   | 'handled'
   | 'handler_error'
   | 'session_expired'

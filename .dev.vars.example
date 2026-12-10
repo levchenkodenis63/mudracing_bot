@@ -6,3 +6,7 @@ TELEGRAM_BOT_TOKEN="000000:synthetic-local-token"
 
 # Независимое случайное значение из алфавита A-Z a-z 0-9 _ - (1..256 символов)
 TELEGRAM_WEBHOOK_SECRET="synthetic_local_webhook_secret"
+
+# Telegram ID администраторов через запятую. Значение ниже синтетическое.
+# Реальные ID задаются только в окружении Worker и не попадают в Git.
+ADMIN_USER_IDS="8000000001,8000000002"

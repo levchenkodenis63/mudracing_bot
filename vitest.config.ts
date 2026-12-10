@@ -15,6 +15,7 @@ export default defineConfig({
           TELEGRAM_BOT_TOKEN: '000000:synthetic-test-token',
           TELEGRAM_WEBHOOK_SECRET: 'synthetic_test_webhook_secret',
           TEST_MIGRATIONS: await readD1Migrations('./migrations'),
+          ADMIN_USER_IDS: '8000000001',
         },
       },
     })),
