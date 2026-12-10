@@ -53,4 +53,4 @@
 
 ## PR
 
-Черновой PR в `main`: будет добавлен ссылкой после создания в этой же ветке.
+Черновой PR в `main`: [PR #3](https://github.com/levchenkodenis63/mudracing_bot/pull/3). Ветка `feature/tsk-003` отправлена, база — принятый `main`. Merge и deployment не выполнялись.
