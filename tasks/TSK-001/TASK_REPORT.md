@@ -1,9 +1,12 @@
 # TSK-001. Отчёт Developer
 
-**Статус** — READY FOR PRIMARY REVIEW. Реализация, проверки и PR выполнены. Merge и deployment не выполнялись.
+**Статус** — READY FOR FINAL REVIEW. Замечания Primary Review закрыты в том же PR. Merge и deployment не выполнялись.
 **Ветка** — `feature/tsk-001`, база `c32975a600d29e6274eec4cf30972ce0a12288e4`.
-**Проверенный SHA реализации** — `2222a93a39fe1dedb94a1b48e0bc9389835a1354`.
+**Проверенный на Primary Review HEAD** — `350fbbfff7d85d84cb7c9ddca217489f6506d214`.
+**Проверенный SHA реализации после доработки** — `6d1142c492cf154ba68051851adda68f7ce49dcc`.
 **Pull request** — [#1](https://github.com/levchenkodenis63/mudracing_bot/pull/1), черновик, база `main`.
+
+> Исходная версия первой итерации — `2222a93a39fe1dedb94a1b48e0bc9389835a1354`. Раздел «Доработка после Primary Review» в конце отчёта описывает закрытие замечаний.
 
 ## Preflight Developer
 
@@ -61,6 +64,49 @@
 
 ## Проверенное состояние
 
-- Проверенная реализация и документы: `2222a93a39fe1dedb94a1b48e0bc9389835a1354`.
-- Этот отчёт добавлен отдельным коммитом в тот же PR [#1](https://github.com/levchenkodenis63/mudracing_bot/pull/1); SHA отчёта указан в описании PR и в `git log` ветки.
-- Статус — READY FOR PRIMARY REVIEW.
+- Первая итерация: реализация `2222a93a39fe1dedb94a1b48e0bc9389835a1354`, отчёт `350fbbfff7d85d84cb7c9ddca217489f6506d214`. Проверена на Primary Review.
+- Текущая итерация: реализация после доработки `6d1142c492cf154ba68051851adda68f7ce49dcc`, этот отчёт — отдельный коммит в том же PR [#1](https://github.com/levchenkodenis63/mudracing_bot/pull/1). Актуальный HEAD ветки указан в описании PR и в `git log`.
+- Статус — READY FOR FINAL REVIEW.
+
+## Доработка после Primary Review
+
+Проверенный ревьюером HEAD — `350fbbfff7d85d84cb7c9ddca217489f6506d214`. До правок рабочее дерево содержало только неотслеживаемый `tasks/TSK-001/REVIEW.md` (файл ревьюеров, не изменялся и не коммитился), ветка `feature/tsk-001`, локальный HEAD совпал с HEAD PR, `main` остался на `c32975a`. Все четыре замечания закрыты в том же PR и в Allowed paths.
+
+### Замечание 1 (P2, K2–K4). Неверные типы `message.text` и `from.is_bot`
+
+- `src/bot/update.ts`: `parseAuthor` отклоняет присутствующее поле `is_bot` небулевого типа вместо трактовки как `false`; `parseMessage` через `parseOptionalText` отклоняет присутствующий `text` нестрокового типа. Отсутствие `text` и отсутствие `from` по-прежнему допустимы: сообщение без текста обрабатывается как `ignored_event`, сообщение без автора — как `ignored_chat` без ответа.
+- `tests/webhook-security.spec.ts`: новый блок «K2-K4. Неверные типы полей обработки отклоняются до записи». Пять вариантов `message.text` (число, `null`, объект, массив, булево) и четыре варианта `from.is_bot` (строка, число, `null`, объект) через HTTP-вход Worker. В каждом случае проверяются `400`, ноль записей в `processed_updates`, отсутствие привязки `private_chat_id` и ноль вызовов Bot API. Отдельные тесты подтверждают неверный тип `callback_query.from.is_bot` (`400`), сохранение обработки сообщения без текста и без автора и нейтральный отказ неизвестному сотруднику без изменения allowlist.
+- Результат: на прежней реализации `text: 42` давал `200` и запись `update_id`, а `is_bot: "false"` приводил к привязке чата.
+
+### Замечание 2 (P2, K1, A14). `.env` мог попасть в Git
+
+- `.gitignore`: добавлены правила `.env`, `.env.*` и исключение `!.env.example`; правила `.dev.vars` и `!.dev.vars.example` сохранены.
+- Проверено командой `git check-ignore -v --no-index .env .env.local .env.production` — все три пути игнорируются (`.gitignore:16` для `.env`, `.gitignore:17` для вариантов). `git check-ignore -q --no-index .dev.vars.example` — путь не игнорируется и остаётся доступным для коммита; `.dev.vars` игнорируется.
+
+### Замечание 3 (P2, K4–K5, A11). Сбой проверки контекста callback давал повтор без проверки
+
+- `src/bot/webhook.ts`: в `handleCallback` проверка контекста (`evaluateCallbackContext`) перенесена до регистрации `update_id`. Временный сбой чтения allowlist больше не оставляет маркер `pending`: Worker возвращает `500`, запись отсутствует, повтор снова проходит проверку контекста. Дедупликация сохранена — при зафиксированной регистрации повтор идёт по ветке дубликата и получает только техническое `answerCallbackQuery` без текста.
+- `tests/webhook-callback.spec.ts`: блок «K4-K5. Временный сбой проверки контекста callback». Синтетическая D1 (`flakyAllowlistDb`) делегирует настоящей локальной D1 и один раз бросает ошибку на чтении `FROM bot_users`. Первая попытка — `500`, ноль записей в `processed_updates`, ноль вызовов Bot API. Повтор того же update через HTTP-вход — `200`, одна запись с итогом `callback_denied`, одно техническое подтверждение без текста, данные не раскрыты. Третий одинаковый callback не создаёт новую запись и снова отвечает только техническим подтверждением.
+
+### Замечание 4 (P3, K5, обязательная проверка № 3). Откат после ошибки второй операции реального `batch()`
+
+- `tests/webhook-dedupe.spec.ts`: новый тест «откатывает регистрацию, если вторая операция реального batch() завершилась ошибкой» через HTTP-вход Worker и настоящую локальную D1. Перед запросом создаётся триггер `synthetic_bind_failure` на `UPDATE bot_users`, который вызывает `RAISE(ABORT)`. Тогда в реальном `DB.batch()` первая операция (регистрация `update_id`) выполняется, а вторая (привязка чата) падает на уровне SQL. Проверено: `500`, отсутствие маркера `processed_updates`, отсутствие привязки и ноль вызовов Bot API. После `DROP TRIGGER` тот же update повторяется: `200`, одна привязка, ровно один `sendMessage`, одна запись с итогом `bound`; третий повтор снова не создаёт запись и не отправляет ответ.
+- Прежний тест с подменённым `batch()` сохранён как проверка обработки исключения до начала SQL.
+
+### Проверки доработки
+
+Выполнены в `/Users/user/IdeaProjects/mudracing_bot` на синтетических данных с локальной D1 и подменой Bot API.
+
+| Команда | Фактический результат |
+| --- | --- |
+| `npm ci` | успешно, exit 0 |
+| `npm run typecheck` | успешно, exit 0 |
+| `npm test` | 8 файлов, **87 тестов, все пройдены** (было 72): `smoke` 2, `telegram-client` 8, `security` 7, `updates-retention` 5, `webhook-callback` 18, `webhook-start` 10, `webhook-dedupe` 10, `webhook-security` 27 |
+| `rm -rf .wrangler` + `npx wrangler d1 migrations apply DB --local` | «4 commands executed successfully», миграция применена к чистой локальной D1 |
+| Повторный `npx wrangler d1 migrations apply DB --local` | «No migrations to apply!», схема не меняется |
+| `npm run dev` + `curl` | неверный секрет → `401`; верный секрет и `message.text: 42` → `400`; верный секрет и сообщение с фото без `text` → `200`; в логе Wrangler вхождений синтетического токена и секрета — 0 |
+| `git check-ignore --no-index` | `.env`, `.env.local`, `.env.production` игнорируются; `.dev.vars.example` не игнорируется |
+| `git diff --check main...HEAD` | замечаний нет, exit 0 |
+| `git diff --name-only main...HEAD` | 33 пути, все в пределах Allowed paths; новых файлов доработка не добавляет |
+
+Пропущенных обязательных проверок нет. Живой бот, удалённая D1 и deployment в задачу не входят.
