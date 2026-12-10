@@ -24,6 +24,36 @@ UPDATE processed_updates
    AND owner_token = ?
 `;
 
+/**
+ * Завершение только что зарегистрированного update: строка принадлежит текущей
+ * попытке и ещё не имеет итога.
+ */
+export const COMPLETE_OWNED_UPDATE_SQL = `
+UPDATE processed_updates
+   SET outcome = ?
+ WHERE update_id = ?
+   AND owner_token = ?
+   AND outcome = 'pending'
+`;
+
+/**
+ * Завершение записи, оставшейся без итога после прерванной попытки.
+ * Новая попытка забирает владение, чтобы не оставить вечный `pending`.
+ */
+export const COMPLETE_PENDING_UPDATE_SQL = `
+UPDATE processed_updates
+   SET owner_token = ?,
+       outcome = ?
+ WHERE update_id = ?
+   AND outcome = 'pending'
+`;
+
+export const FIND_UPDATE_SQL = `
+SELECT update_id, owner_token, outcome, created_at
+  FROM processed_updates
+ WHERE update_id = ?
+`;
+
 export const SWEEP_UPDATES_SQL = `
 DELETE FROM processed_updates
  WHERE update_id IN (
@@ -70,6 +100,42 @@ export async function recordUpdateOutcome(
     .bind(input.outcome, input.updateId, input.ownerToken)
     .run();
   return (result.meta?.changes ?? 0) === 1;
+}
+
+/** Завершение записи текущей попытки; других строк не затрагивает. */
+export function completeOwnedUpdateStatement(
+  db: D1Database,
+  input: { updateId: string; ownerToken: string; outcome: UpdateOutcome },
+): D1PreparedStatement {
+  return db
+    .prepare(COMPLETE_OWNED_UPDATE_SQL)
+    .bind(input.outcome, input.updateId, input.ownerToken);
+}
+
+/** Завершение записи, оставшейся `pending` после прерванной попытки. */
+export function completePendingUpdateStatement(
+  db: D1Database,
+  input: { updateId: string; ownerToken: string; outcome: UpdateOutcome },
+): D1PreparedStatement {
+  return db
+    .prepare(COMPLETE_PENDING_UPDATE_SQL)
+    .bind(input.ownerToken, input.outcome, input.updateId);
+}
+
+export interface ProcessedUpdateRow {
+  update_id: string;
+  owner_token: string;
+  outcome: string;
+  created_at: string;
+}
+
+/** Читается только таблица технических записей, без списка доступа. */
+export async function findProcessedUpdate(
+  db: D1Database,
+  updateId: string,
+): Promise<ProcessedUpdateRow | null> {
+  const row = await db.prepare(FIND_UPDATE_SQL).bind(updateId).first<ProcessedUpdateRow>();
+  return row ?? null;
 }
 
 /** Проверка, пора ли выполнить ограниченную очистку технических записей. */

@@ -7,6 +7,8 @@ import { handleTelegramWebhook, SECRET_HEADER } from '../src/bot/webhook';
 import {
   callbackUpdate,
   countRows,
+  insertProcessedUpdate,
+  isoDaysAgo,
   postUpdate,
   readUpdate,
   readUser,
@@ -41,6 +43,25 @@ function flakyAllowlistDb(failures: number): D1Database {
     },
     batch: (statements: D1PreparedStatement[]) => env.DB.batch(statements),
   } as unknown as D1Database;
+}
+
+/**
+ * D1, у которой недоступна только таблица `bot_users`.
+ * Технические записи `processed_updates` остаются рабочими.
+ */
+function allowlistOutageDb(): { db: D1Database; allowlistReads: () => number } {
+  let reads = 0;
+  const db = {
+    prepare(sql: string) {
+      if (sql.includes('FROM bot_users')) {
+        reads += 1;
+        throw new Error('synthetic allowlist unavailable');
+      }
+      return env.DB.prepare(sql);
+    },
+    batch: (statements: D1PreparedStatement[]) => env.DB.batch(statements),
+  } as unknown as D1Database;
+  return { db, allowlistReads: () => reads };
 }
 
 function callbackRequest(update: unknown): Request {
@@ -310,5 +331,56 @@ describe('K4-K5. Временный сбой проверки контекста
     expect(failed.status).toBe(200);
     expect((await readUpdate('4011'))?.outcome).toBe('callback_denied');
     expect(telegram.calls).toHaveLength(1);
+  });
+
+  it('повтор уже обработанного callback не читает список доступа при его недоступности', async () => {
+    const update = callbackUpdate({ updateId: 4020, userId: ACTIVE_USER, data: 'open_card' });
+
+    // Первая обработка проходит целиком через HTTP-маршрут Worker и локальную D1.
+    const first = await postUpdate(update);
+    expect(first.status).toBe(200);
+    expect(telegram.methods()).toEqual(['answerCallbackQuery']);
+    expect(await countRows('processed_updates')).toBe(1);
+
+    const recorded = await readUpdate('4020');
+    expect(recorded?.outcome).toBe('callback_denied');
+
+    // Отказ только чтения списка доступа: технические записи остаются доступными.
+    const outage = allowlistOutageDb();
+    const repeated = await handleTelegramWebhook(callbackRequest(update), {
+      DB: outage.db,
+      TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+      TELEGRAM_WEBHOOK_SECRET: WEBHOOK_SECRET,
+    } satisfies Env);
+
+    expect(repeated.status).toBe(200);
+    // Список доступа не читался, защищённая операция не повторялась.
+    expect(outage.allowlistReads()).toBe(0);
+    // Ровно одно техническое подтверждение на повтор, без текста и данных.
+    expect(telegram.methods()).toEqual(['answerCallbackQuery', 'answerCallbackQuery']);
+    expect(telegram.calls[1]?.payload?.text).toBeUndefined();
+    expect(telegram.calls[1]?.payload?.url).toBeUndefined();
+    // Запись update не изменилась и не появилась вторая.
+    expect(await readUpdate('4020')).toEqual(recorded);
+    expect(await countRows('processed_updates')).toBe(1);
+    expect((await readUser(ACTIVE_USER))?.private_chat_id).toBe(ACTIVE_USER);
+  });
+
+  it('прерванная попытка с маркером pending завершается повтором', async () => {
+    await insertProcessedUpdate({
+      updateId: '4021',
+      ownerToken: 'token-of-interrupted-attempt',
+      outcome: 'pending',
+      createdAt: isoDaysAgo(0),
+    });
+
+    const response = await postUpdate(
+      callbackUpdate({ updateId: 4021, userId: ACTIVE_USER, data: 'open_card' }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await countRows('processed_updates')).toBe(1);
+    expect((await readUpdate('4021'))?.outcome).toBe('callback_denied');
+    expect(telegram.methods()).toEqual(['answerCallbackQuery']);
   });
 });

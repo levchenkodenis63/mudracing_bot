@@ -11,10 +11,14 @@ import { createTelegramClient, type TelegramClient } from './telegram';
 import { isStartCommand, parseUpdate, resolvePrivateChatAuthor } from './update';
 import { bindPrivateChatStatement } from '../db/users';
 import {
+  completeOwnedUpdateStatement,
+  completePendingUpdateStatement,
+  findProcessedUpdate,
   recordUpdateOutcome,
   registerUpdateStatement,
   shouldSweep,
   sweepProcessedUpdates,
+  type ProcessedUpdateRow,
   type UpdateOutcome,
 } from '../db/updates';
 
@@ -140,8 +144,27 @@ async function handleCallback(
 ): Promise<Response> {
   const { env, client, updateId, ownerToken, now } = context;
 
-  // Проверка контекста выполняется до регистрации update: временный сбой чтения
-  // оставляет update необработанным, поэтому повтор пройдёт проверку заново.
+  // 1. Завершённая обработка распознаётся по технической записи, без чтения списка доступа.
+  //    Повтор уже обработанного callback не зависит от доступности allowlist.
+  let existing: ProcessedUpdateRow | null;
+  try {
+    existing = await findProcessedUpdate(env.DB, updateId);
+  } catch {
+    logOutcome('db_error');
+    return SERVER_ERROR();
+  }
+
+  if (existing !== null && existing.outcome !== 'pending') {
+    logOutcome('duplicate');
+    const repeated = await client.answerCallbackQuery({ callbackQueryId: query.id });
+    if (!repeated.ok) {
+      logOutcome('reply_failed');
+    }
+    return ACCEPTED();
+  }
+
+  // 2. Проверка контекста до любой записи: временный сбой чтения не оставляет маркер,
+  //    поэтому повтор того же update пройдёт проверку заново.
   let allowed = false;
   try {
     const evaluation = await evaluateCallbackContext(env.DB, query);
@@ -151,19 +174,28 @@ async function handleCallback(
     return SERVER_ERROR();
   }
 
+  // 3. Регистрация и итог фиксируются одной транзакцией: маркер получает только победитель.
+  const outcome: UpdateOutcome = allowed ? 'callback_ack' : 'callback_denied';
   let results: D1Result[];
   try {
-    results = await env.DB.batch([registerUpdateStatement(env.DB, { updateId, ownerToken, now })]);
+    results = await env.DB.batch([
+      registerUpdateStatement(env.DB, { updateId, ownerToken, now }),
+      completeOwnedUpdateStatement(env.DB, { updateId, ownerToken, outcome }),
+      completePendingUpdateStatement(env.DB, { updateId, ownerToken, outcome }),
+    ]);
   } catch {
     logOutcome('db_error');
     return SERVER_ERROR();
   }
 
-  if (!isRegistered(results[0])) {
-    // Повтор callback: только техническое подтверждение без повторной операции.
+  const won =
+    isRegistered(results[0]) || isRegistered(results[1]) || isRegistered(results[2]);
+
+  if (!won) {
+    // Параллельная попытка уже зафиксировала этот update.
     logOutcome('duplicate');
-    const repeat = await client.answerCallbackQuery({ callbackQueryId: query.id });
-    if (!repeat.ok) {
+    const repeated = await client.answerCallbackQuery({ callbackQueryId: query.id });
+    if (!repeated.ok) {
       logOutcome('reply_failed');
     }
     return ACCEPTED();
@@ -178,7 +210,6 @@ async function handleCallback(
   }
 
   logOutcome(allowed ? 'callback_ack' : 'callback_denied');
-  await finish(env, updateId, ownerToken, allowed ? 'callback_ack' : 'callback_denied');
   return ACCEPTED();
 }
 
