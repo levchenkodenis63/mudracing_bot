@@ -119,6 +119,46 @@ describe('K5. Повторы и конкуренция', () => {
     expect(telegram.calls).toHaveLength(0);
   });
 
+  it('откатывает регистрацию, если вторая операция реального batch() завершилась ошибкой', async () => {
+    const userId = '7000500020';
+    await seedUser({ userId, isActive: true });
+    const update = privateStartUpdate({ updateId: 3020, userId });
+
+    // Настоящая ошибка SQL на второй операции batch(): привязка чата запрещена триггером.
+    await env.DB.prepare(
+      `CREATE TRIGGER synthetic_bind_failure BEFORE UPDATE ON bot_users
+       BEGIN SELECT RAISE(ABORT, 'synthetic bind failure'); END`,
+    ).run();
+
+    try {
+      const failed = await postUpdate(update);
+
+      expect(failed.status).toBe(500);
+      // Регистрация update откатана вместе с неудачной привязкой.
+      expect(await readUpdate('3020')).toBeNull();
+      expect(await countRows('processed_updates')).toBe(0);
+      expect((await readUser(userId))?.private_chat_id).toBeNull();
+      expect(telegram.calls).toHaveLength(0);
+    } finally {
+      await env.DB.prepare('DROP TRIGGER IF EXISTS synthetic_bind_failure').run();
+    }
+
+    // Повтор того же update после снятия отказа проходит целиком, один раз.
+    const retried = await postUpdate(update);
+
+    expect(retried.status).toBe(200);
+    expect(telegram.methods()).toEqual(['sendMessage']);
+    expect((await readUser(userId))?.private_chat_id).toBe(userId);
+    expect(await countRows('processed_updates')).toBe(1);
+    expect((await readUpdate('3020'))?.outcome).toBe('bound');
+
+    const repeated = await postUpdate(update);
+
+    expect(repeated.status).toBe(200);
+    expect(telegram.methods()).toEqual(['sendMessage']);
+    expect(await countRows('processed_updates')).toBe(1);
+  });
+
   it('сбой ответа Telegram после commit не приводит к повторному изменению', async () => {
     await seedUser({ userId: '7000500008', isActive: true });
     telegram.restore();

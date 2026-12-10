@@ -78,6 +78,10 @@ export function parseChat(value: unknown): TelegramChat | null {
   return { id, type: type as ChatType };
 }
 
+/**
+ * Поле `is_bot` объявлено Telegram булевым и определяет проверку автора,
+ * поэтому неверный тип отклоняется, а не трактуется как `false`.
+ */
 export function parseAuthor(value: unknown): TelegramAuthor | null {
   if (typeof value !== 'object' || value === null) {
     return null;
@@ -85,6 +89,9 @@ export function parseAuthor(value: unknown): TelegramAuthor | null {
   const record = value as Record<string, unknown>;
   const id = parseTelegramId(record.id, 'user');
   if (id === null) {
+    return null;
+  }
+  if (record.is_bot !== undefined && typeof record.is_bot !== 'boolean') {
     return null;
   }
   return { id, isBot: record.is_bot === true };
@@ -109,8 +116,22 @@ export function parseMessage(value: unknown): TelegramMessage | null {
   if (record.from !== undefined && author === null) {
     return null;
   }
-  const text = typeof record.text === 'string' ? record.text : null;
+  const text = parseOptionalText(record.text);
+  if (text === undefined) {
+    return null;
+  }
   return { chat, author, text };
+}
+
+/**
+ * Поле `text` необязательно, но если оно присутствует, то должно быть строкой.
+ * Отсутствие текста допустимо (фото, документ, служебное сообщение).
+ */
+function parseOptionalText(value: unknown): string | null | undefined {
+  if (value === undefined) {
+    return null;
+  }
+  return typeof value === 'string' ? value : undefined;
 }
 
 export interface TelegramCallbackQuery {

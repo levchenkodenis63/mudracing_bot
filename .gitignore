@@ -12,6 +12,10 @@ coverage/
 .dev.vars
 .dev.vars.*
 !.dev.vars.example
+# Wrangler также принимает .env как источник секретов локальной разработки
+.env
+.env.*
+!.env.example
 
 # Локальная D1 и рабочие данные
 *.sqlite

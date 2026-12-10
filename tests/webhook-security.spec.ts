@@ -9,6 +9,9 @@ import {
   privateStartUpdate,
   postRaw,
   postUpdate,
+  readUpdate,
+  readUser,
+  seedUser,
   stubTelegram,
   type TelegramStub,
 } from './helpers';
@@ -250,5 +253,140 @@ describe('K2. Ограничение и валидация входа', () => {
     expect(response.status).toBe(200);
     expect(await countRows('processed_updates')).toBe(0);
     expect(telegram.calls).toHaveLength(0);
+  });
+});
+
+describe('K2-K4. Неверные типы полей обработки отклоняются до записи', () => {
+  let telegram: TelegramStub;
+  const ACTIVE_USER = '7000450001';
+
+  beforeEach(async () => {
+    telegram = stubTelegram();
+    await seedUser({ userId: ACTIVE_USER, isActive: true });
+  });
+
+  afterEach(() => {
+    telegram.restore();
+  });
+
+  /** Обновление с указанным сдвигом по update_id, чтобы не смешивать сценарии. */
+  function messageWith(overrides: Record<string, unknown>, updateId: number): unknown {
+    return {
+      update_id: updateId,
+      message: {
+        message_id: 900,
+        date: 1765364400,
+        chat: { id: Number(ACTIVE_USER), type: 'private' },
+        from: { id: Number(ACTIVE_USER), is_bot: false, first_name: 'Синтетик' },
+        text: '/start',
+        ...overrides,
+      },
+    };
+  }
+
+  function callbackWith(overrides: Record<string, unknown>, updateId: number): unknown {
+    return {
+      update_id: updateId,
+      callback_query: {
+        id: `synthetic-cb-${updateId}`,
+        from: { id: Number(ACTIVE_USER), is_bot: false, first_name: 'Синтетик' },
+        message: { message_id: 901, date: 1765364400, chat: { id: Number(ACTIVE_USER), type: 'private' } },
+        data: 'open_card',
+        ...overrides,
+      },
+    };
+  }
+
+  const invalidTextUpdates: Array<[string, unknown]> = [
+    ['число', 42],
+    ['null', null],
+    ['объект', { value: '/start' }],
+    ['массив', ['/start']],
+    ['булево', true],
+  ];
+
+  for (const [label, text] of invalidTextUpdates) {
+    it(`отклоняет message.text типа «${label}»`, async () => {
+      const response = await postUpdate(messageWith({ text }, 1451));
+
+      expect(response.status).toBe(400);
+      expect(await countRows('processed_updates')).toBe(0);
+      expect((await readUser(ACTIVE_USER))?.private_chat_id).toBeNull();
+      expect(telegram.calls).toHaveLength(0);
+    });
+  }
+
+  const invalidIsBotValues: Array<[string, unknown]> = [
+    ['строка', 'false'],
+    ['число', 0],
+    ['null', null],
+    ['объект', {}],
+  ];
+
+  for (const [label, isBot] of invalidIsBotValues) {
+    it(`отклоняет message.from.is_bot типа «${label}»`, async () => {
+      const response = await postUpdate(messageWith({ from: { id: Number(ACTIVE_USER), is_bot: isBot } }, 1452));
+
+      expect(response.status).toBe(400);
+      expect(await countRows('processed_updates')).toBe(0);
+      expect((await readUser(ACTIVE_USER))?.private_chat_id).toBeNull();
+      expect(telegram.calls).toHaveLength(0);
+    });
+  }
+
+  it('отклоняет неверный тип callback_query.from.is_bot', async () => {
+    const response = await postUpdate(
+      callbackWith({ from: { id: Number(ACTIVE_USER), is_bot: 'false' } }, 1453),
+    );
+
+    expect(response.status).toBe(400);
+    expect(await countRows('processed_updates')).toBe(0);
+    expect(telegram.calls).toHaveLength(0);
+  });
+
+  it('по-прежнему принимает сообщение без текста и без автора', async () => {
+    const withoutText = await postUpdate({
+      update_id: 1454,
+      message: {
+        message_id: 902,
+        date: 1765364400,
+        chat: { id: Number(ACTIVE_USER), type: 'private' },
+        from: { id: Number(ACTIVE_USER), is_bot: false, first_name: 'Синтетик' },
+        photo: [{ file_id: 'synthetic-file', width: 10, height: 10 }],
+      },
+    });
+    const withoutAuthor = await postUpdate({
+      update_id: 1455,
+      message: {
+        message_id: 903,
+        date: 1765364400,
+        chat: { id: Number(ACTIVE_USER), type: 'private' },
+        text: '/start',
+      },
+    });
+
+    expect(withoutText.status).toBe(200);
+    expect(withoutAuthor.status).toBe(200);
+    expect(telegram.calls).toHaveLength(0);
+    expect((await readUser(ACTIVE_USER))?.private_chat_id).toBeNull();
+    expect((await readUpdate('1454'))?.outcome).toBe('ignored_event');
+    expect((await readUpdate('1455'))?.outcome).toBe('ignored_chat');
+  });
+
+  it('сохраняет нейтральный отказ неизвестному сотруднику и не меняет allowlist', async () => {
+    const unknownUser = await postUpdate({
+      update_id: 1456,
+      message: {
+        message_id: 904,
+        date: 1765364400,
+        chat: { id: 7000450099, type: 'private' },
+        from: { id: 7000450099, is_bot: false, first_name: 'Синтетик' },
+        text: '/start',
+      },
+    });
+
+    expect(unknownUser.status).toBe(200);
+    expect(telegram.calls[0]?.payload?.text).toContain('Доступ закрыт');
+    expect(await countRows('bot_users')).toBe(1);
   });
 });

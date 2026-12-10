@@ -140,6 +140,17 @@ async function handleCallback(
 ): Promise<Response> {
   const { env, client, updateId, ownerToken, now } = context;
 
+  // Проверка контекста выполняется до регистрации update: временный сбой чтения
+  // оставляет update необработанным, поэтому повтор пройдёт проверку заново.
+  let allowed = false;
+  try {
+    const evaluation = await evaluateCallbackContext(env.DB, query);
+    allowed = evaluation.allowed;
+  } catch {
+    logOutcome('db_error');
+    return SERVER_ERROR();
+  }
+
   let results: D1Result[];
   try {
     results = await env.DB.batch([registerUpdateStatement(env.DB, { updateId, ownerToken, now })]);
@@ -159,15 +170,6 @@ async function handleCallback(
   }
 
   await trySweep(env, updateId, now);
-
-  let allowed = false;
-  try {
-    const evaluation = await evaluateCallbackContext(env.DB, query);
-    allowed = evaluation.allowed;
-  } catch {
-    logOutcome('db_error');
-    return SERVER_ERROR();
-  }
 
   // Техническое подтверждение не раскрывает данных ни при допуске, ни при отказе.
   const ack = await client.answerCallbackQuery({ callbackQueryId: query.id });

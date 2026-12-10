@@ -2,6 +2,8 @@ import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { evaluateCallbackContext, normalizeCallbackAction } from '../src/bot/callback';
 import type { TelegramCallbackQuery } from '../src/bot/update';
+import type { Env } from '../src/bot/types';
+import { handleTelegramWebhook, SECRET_HEADER } from '../src/bot/webhook';
 import {
   callbackUpdate,
   countRows,
@@ -12,6 +14,42 @@ import {
   stubTelegram,
   type TelegramStub,
 } from './helpers';
+
+const BOT_TOKEN = '000000:synthetic-test-token';
+const WEBHOOK_SECRET = 'synthetic_test_webhook_secret';
+const WEBHOOK_URL = 'https://bot.test/telegram/webhook';
+
+/**
+ * D1, у которой чтение allowlist временно падает заданное число раз.
+ * Остальные запросы уходят в настоящую локальную D1.
+ */
+function flakyAllowlistDb(failures: number): D1Database {
+  let remaining = failures;
+  return {
+    prepare(sql: string) {
+      if (remaining > 0 && sql.includes('FROM bot_users')) {
+        remaining -= 1;
+        return {
+          bind: () => ({
+            first: async () => {
+              throw new Error('synthetic allowlist read failure');
+            },
+          }),
+        } as unknown as D1PreparedStatement;
+      }
+      return env.DB.prepare(sql);
+    },
+    batch: (statements: D1PreparedStatement[]) => env.DB.batch(statements),
+  } as unknown as D1Database;
+}
+
+function callbackRequest(update: unknown): Request {
+  return new Request(WEBHOOK_URL, {
+    method: 'POST',
+    headers: { [SECRET_HEADER]: WEBHOOK_SECRET, 'content-type': 'application/json' },
+    body: JSON.stringify(update),
+  });
+}
 
 function query(overrides: Partial<TelegramCallbackQuery> = {}): TelegramCallbackQuery {
   return {
@@ -201,5 +239,76 @@ describe('K4. Callback через webhook', () => {
 
     expect(response.status).toBe(200);
     expect(telegram.calls[0]?.payload?.text).toBeUndefined();
+  });
+});
+
+describe('K4-K5. Временный сбой проверки контекста callback', () => {
+  let telegram: TelegramStub;
+  const ACTIVE_USER = '7000600021';
+
+  beforeEach(async () => {
+    telegram = stubTelegram();
+    await seedUser({ userId: ACTIVE_USER, isActive: true, privateChatId: ACTIVE_USER });
+  });
+
+  afterEach(() => {
+    telegram.restore();
+  });
+
+  it('не регистрирует update при сбое чтения и повторяет проверку после восстановления', async () => {
+    const update = callbackUpdate({ updateId: 4010, userId: ACTIVE_USER, data: 'open_card' });
+
+    // Первая попытка: чтение allowlist временно недоступно.
+    const failed = await handleTelegramWebhook(
+      callbackRequest(update),
+      {
+        DB: flakyAllowlistDb(1),
+        TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+        TELEGRAM_WEBHOOK_SECRET: WEBHOOK_SECRET,
+      } satisfies Env,
+    );
+
+    expect(failed.status).toBe(500);
+    // Маркер не зафиксирован: повтор не должен попасть в ветку дубликата.
+    expect(await readUpdate('4010')).toBeNull();
+    expect(await countRows('processed_updates')).toBe(0);
+    expect(telegram.calls).toHaveLength(0);
+
+    // Повтор после восстановления D1 проходит проверку контекста и завершает обработку.
+    const retried = await postUpdate(update);
+
+    expect(retried.status).toBe(200);
+    expect(await countRows('processed_updates')).toBe(1);
+    expect((await readUpdate('4010'))?.outcome).toBe('callback_denied');
+    expect(telegram.methods()).toEqual(['answerCallbackQuery']);
+    expect(telegram.calls[0]?.payload?.text).toBeUndefined();
+    expect((await readUser(ACTIVE_USER))?.private_chat_id).toBe(ACTIVE_USER);
+
+    // Дедупликация сохраняется: третий одинаковый callback не создаёт новую запись.
+    const repeated = await postUpdate(update);
+
+    expect(repeated.status).toBe(200);
+    expect(await countRows('processed_updates')).toBe(1);
+    expect(telegram.methods()).toEqual(['answerCallbackQuery', 'answerCallbackQuery']);
+    expect(telegram.calls[1]?.payload?.text).toBeUndefined();
+  });
+
+  it('успешная проверка контекста после восстановления фиксирует итог', async () => {
+    const update = callbackUpdate({ updateId: 4011, userId: ACTIVE_USER, data: 'open_card' });
+
+    await handleTelegramWebhook(callbackRequest(update), {
+      DB: flakyAllowlistDb(1),
+      TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+      TELEGRAM_WEBHOOK_SECRET: WEBHOOK_SECRET,
+    } satisfies Env);
+    const failed = await handleTelegramWebhook(callbackRequest(update), {
+      DB: flakyAllowlistDb(0),
+      TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+      TELEGRAM_WEBHOOK_SECRET: WEBHOOK_SECRET,
+    } satisfies Env);
+
+    expect(failed.status).toBe(200);
+    expect((await readUpdate('4011'))?.outcome).toBe('callback_denied');
+    expect(telegram.calls).toHaveLength(1);
   });
 });
