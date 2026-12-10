@@ -2,53 +2,28 @@
  * Публичный интерфейс локального импорта реестра (TSK-003).
  */
 
-export { applyImportPlan, readImportPlan } from './apply';
-export type { ApplyInput, ApplyOutcome } from './apply';
-
-export {
-  cardDateKey,
-  cardMatchKey,
-  cardNameKey,
-  classifyRows,
-  rowDateKey,
-  rowMatchKey,
-} from './classify';
+export { cardNameKey, classifyRows } from './classify';
 export type { ClassifiedRow } from './classify';
 
 export { parseRegistryCsv } from './csv';
-export type { CsvRow, CsvParseResult } from './csv';
-
-export { planRowId, sha256Hex } from './fingerprint';
+export type { CsvParseResult, CsvRow } from './csv';
 
 export { nameKey, normalizeNamePart, splitFullName } from './normalize';
 
-export { buildImportPlan } from './plan';
-export type { PlanInput, PlanOutcome } from './plan';
-
-export { buildApplyReport, buildPlanReport, formatReport, reasonLabel, statusLabel } from './report';
+export { buildReport, formatReport, reasonLabel } from './report';
 
 export { evaluateRow } from './rows';
 export type { EvaluatedRow } from './rows';
 
-export { createD1ImportStore } from './store';
-export type { ImportCardInsert, ImportCardUpdate, ImportStore } from './store';
+export { runImport } from './runner';
+export type { RunImportInput, RunImportOutcome } from './runner';
 
-export { PLAN_FORMAT, PLAN_VERSION } from './types';
 export type {
-  ApplyFailure,
-  ApplyReason,
-  ApplyStatus,
   CsvError,
   ImportName,
-  ImportPlan,
+  ImportReason,
   ImportReport,
-  ImportTarget,
-  PlanRow,
-  PlanUpdate,
-  ReportReason,
+  ImportStatus,
   ReportRow,
-  ReportStatus,
   RowIssue,
-  RowReason,
-  RowStatus,
 } from './types';

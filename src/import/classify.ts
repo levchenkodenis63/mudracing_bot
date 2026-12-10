@@ -1,29 +1,47 @@
 import type { ImportCardRow } from '../db/athlete-import';
 import { nameKey } from './normalize';
 import type { EvaluatedRow } from './rows';
-import type { RowReason, RowStatus } from './types';
+import type { ImportReason, ImportStatus } from './types';
 
 /**
- * Точное сопоставление строк реестра с карточками активной и архивной частей.
+ * Проверка строк CSV по текущему содержимому реестра.
  *
- * Ключ повтора — нормализованные ФИО и `ДД.ММ`. Строка без даты полного
- * ключа не имеет: совпадение с карточкой без даты означает «без изменений»,
- * а создание новой карточки требует решения оператора. Тёзки с разными
- * днём или месяцем различаются. Карточки с тем же ФИО и датой считаются
- * совпадением даже при нескольких таких карточках.
+ * Ключ повтора — нормализованные ФИО и `ДД.ММ`. Совпадение с активной
+ * или архивной карточкой означает пропуск. Повтор ключа внутри файла
+ * отмечается дублем: обрабатывается первая валидная строка.
+ *
+ * Пустая дата полного ключа не даёт. Строка без даты пропускается, если
+ * в реестре есть любое совпадение ФИО, а также если в файле есть строка
+ * того же ФИО с датой — она имеет приоритет. Иначе карточка создаётся.
  */
 
 export interface ClassifiedRow {
   line: number;
-  status: RowStatus;
-  reason: RowReason;
-  cardId: string | null;
+  status: ImportStatus;
+  reason: ImportReason;
   /** Разобранная строка; `null` при ошибке разбора. */
   row: EvaluatedRow | null;
 }
 
+interface CardIndexEntry {
+  /** Полные ключи дат `ДД.ММ` карточек с этим ФИО. */
+  dates: Set<string>;
+  /** Есть ли карточка с этим ФИО без даты. */
+  hasUndated: boolean;
+}
+
 const KEY_SEPARATOR = '\u001e';
-const NO_DATE = 'no-date';
+
+function dateKey(day: number, month: number): string {
+  return `${day}.${month}`;
+}
+
+function cardDateKey(card: ImportCardRow): string | null {
+  if (card.birth_day === null || card.birth_month === null) {
+    return null;
+  }
+  return dateKey(card.birth_day, card.birth_month);
+}
 
 export function cardNameKey(card: ImportCardRow): string {
   return nameKey({
@@ -33,141 +51,110 @@ export function cardNameKey(card: ImportCardRow): string {
   });
 }
 
-export function cardDateKey(card: ImportCardRow): string | null {
-  if (card.birth_day === null || card.birth_month === null) {
-    return null;
-  }
-  return `${card.birth_day}.${card.birth_month}`;
-}
-
-export function cardMatchKey(card: ImportCardRow): string {
-  return `${cardNameKey(card)}${KEY_SEPARATOR}${cardDateKey(card) ?? NO_DATE}`;
-}
-
-export function rowDateKey(row: EvaluatedRow & { ok: true }): string {
-  if (row.month === null || row.day === null) {
-    return NO_DATE;
-  }
-  return `${row.day}.${row.month}`;
-}
-
-export function rowMatchKey(row: EvaluatedRow & { ok: true }): string {
-  return `${nameKey(row.name)}${KEY_SEPARATOR}${rowDateKey(row)}`;
-}
-
 export function classifyRows(
   rows: readonly EvaluatedRow[],
   cards: readonly ImportCardRow[],
 ): ClassifiedRow[] {
-  const byName = new Map<string, ImportCardRow[]>();
+  const byName = new Map<string, CardIndexEntry>();
   for (const card of cards) {
     const key = cardNameKey(card);
-    const bucket = byName.get(key);
-    if (bucket === undefined) {
-      byName.set(key, [card]);
+    let entry = byName.get(key);
+    if (entry === undefined) {
+      entry = { dates: new Set<string>(), hasUndated: false };
+      byName.set(key, entry);
+    }
+    const date = cardDateKey(card);
+    if (date === null) {
+      entry.hasUndated = true;
     } else {
-      bucket.push(card);
+      entry.dates.add(date);
     }
   }
 
-  // Конкурирующие строки: ФИО, которое в этом файле встречается с датой.
-  const datedNames = new Set<string>();
+  // Строки с датой имеют приоритет независимо от порядка в файле.
+  const fileDatedNames = new Set<string>();
   for (const row of rows) {
     if (row.ok && row.month !== null) {
-      datedNames.add(nameKey(row.name));
+      fileDatedNames.add(nameKey(row.name));
     }
   }
 
-  const seen = new Set<string>();
+  const seenDatedKeys = new Set<string>();
+  const seenUndatedNames = new Set<string>();
   const result: ClassifiedRow[] = [];
 
   for (const row of rows) {
     if (!row.ok) {
-      result.push({ line: row.line, status: 'error', reason: row.issue, cardId: null, row: null });
+      result.push({ line: row.line, status: 'error', reason: row.issue, row: null });
       continue;
     }
 
-    const matchKey = rowMatchKey(row);
-    if (seen.has(matchKey)) {
-      result.push({
-        line: row.line,
-        status: 'duplicate',
-        reason: 'duplicate_in_file',
-        cardId: null,
-        row,
-      });
-      continue;
-    }
-    seen.add(matchKey);
+    const name = nameKey(row.name);
+    const cardEntry = byName.get(name);
 
-    const sameName = byName.get(nameKey(row.name)) ?? [];
-    const undated = sameName.filter((card) => cardDateKey(card) === null);
-    const dated = sameName.filter((card) => cardDateKey(card) !== null);
-    const dateKey = rowDateKey(row);
-
-    if (dateKey === NO_DATE) {
-      if (undated.length > 0) {
+    if (row.month !== null && row.day !== null) {
+      const matchKey = `${name}${KEY_SEPARATOR}${dateKey(row.day, row.month)}`;
+      if (seenDatedKeys.has(matchKey)) {
         result.push({
           line: row.line,
-          status: 'existing',
-          reason: 'card_exists',
-          cardId: undated[0]?.id ?? null,
+          status: 'duplicate',
+          reason: 'duplicate_in_file',
           row,
         });
-      } else if (dated.length > 0) {
+        continue;
+      }
+      seenDatedKeys.add(matchKey);
+
+      if (cardEntry?.dates.has(dateKey(row.day, row.month)) === true) {
         result.push({
           line: row.line,
-          status: 'needs_decision',
-          reason: 'name_matches_dated_card',
-          cardId: dated[0]?.id ?? null,
+          status: 'skip',
+          reason: 'already_in_registry',
           row,
         });
-      } else if (datedNames.has(nameKey(row.name))) {
+      } else if (cardEntry?.hasUndated === true) {
         result.push({
           line: row.line,
-          status: 'needs_decision',
-          reason: 'name_conflict_in_file',
-          cardId: null,
+          status: 'skip',
+          reason: 'dated_name_without_date',
           row,
         });
       } else {
-        result.push({
-          line: row.line,
-          status: 'needs_decision',
-          reason: 'name_without_date',
-          cardId: null,
-          row,
-        });
+        result.push({ line: row.line, status: 'create', reason: 'new_card', row });
       }
       continue;
     }
 
-    const exact = dated.find((card) => cardDateKey(card) === dateKey);
-    if (exact !== undefined) {
+    if (fileDatedNames.has(name)) {
       result.push({
         line: row.line,
-        status: 'existing',
-        reason: 'card_exists',
-        cardId: exact.id,
+        status: 'skip',
+        reason: 'file_has_dated_row',
         row,
       });
-    } else if (undated.length > 0) {
-      result.push({
-        line: row.line,
-        status: 'needs_decision',
-        reason: 'name_matches_undated_card',
-        cardId: undated[0]?.id ?? null,
-        row,
-      });
-    } else {
-      result.push({
-        line: row.line,
-        status: 'create',
-        reason: 'new_card',
-        cardId: null,
-        row,
-      });
+      continue;
     }
+    if (seenUndatedNames.has(name)) {
+      result.push({
+        line: row.line,
+        status: 'duplicate',
+        reason: 'duplicate_in_file',
+        row,
+      });
+      continue;
+    }
+    seenUndatedNames.add(name);
+
+    if (cardEntry !== undefined) {
+      result.push({
+        line: row.line,
+        status: 'skip',
+        reason: 'undated_name_match',
+        row,
+      });
+      continue;
+    }
+    result.push({ line: row.line, status: 'create', reason: 'new_card', row });
   }
 
   return result;

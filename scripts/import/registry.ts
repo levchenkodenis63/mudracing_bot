@@ -1,39 +1,24 @@
 /**
  * Локальный CLI импорта реестра (TSK-003).
  *
- * Команды:
- *   plan  — dry-run: читает CSV и локальную D1, пишет план и отчёт, не изменяя базу;
- *   apply — применяет сохранённый план к той же локальной базе после явной команды.
+ *   --input <файл.csv> --persist-to <каталог D1>          проверка без записи;
+ *   --input <файл.csv> --persist-to <каталог D1> --apply  добавление новых карточек.
  *
  * Сеть не используется: Telegram и удалённая D1 не вызываются.
  */
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { getPlatformProxy, unstable_readConfig } from 'wrangler';
-import {
-  applyImportPlan,
-  buildApplyReport,
-  buildImportPlan,
-  buildPlanReport,
-  createD1ImportStore,
-  formatReport,
-  sha256Hex,
-} from '../../src/import/index';
-import type {
-  ApplyFailure,
-  CsvError,
-  ImportReport,
-  ImportStore,
-  ImportTarget,
-} from '../../src/import/index';
+import { getPlatformProxy } from 'wrangler';
+import { buildReport, formatReport, runImport } from '../../src/import/index';
+import type { CsvError } from '../../src/import/index';
 
 const EXIT_OK = 0;
 const EXIT_UNEXPECTED = 1;
 const EXIT_USAGE = 2;
 const EXIT_STATE = 3;
-const EXIT_BLOCKED = 4;
+const EXIT_ROW_ERRORS = 4;
 
 const CONFIG_PATH = resolve('wrangler.jsonc');
 
@@ -51,95 +36,27 @@ function describe(error: unknown): string {
 }
 
 function printUsage(): void {
-  console.error(`Локальный импорт реестра спортсменов (dry-run по умолчанию).
+  console.error(`Локальный импорт реестра спортсменов.
 
-  npm run import:registry -- plan  --input <файл.csv> --plan <план.json> --persist-to <каталог D1> [--report <отчёт.json>]
-  npm run import:registry -- apply --input <файл.csv> --plan <план.json> --persist-to <каталог D1> [--report <отчёт.json>]
+  npm run import:registry -- --input <файл.csv> --persist-to <каталог D1>
+  npm run import:registry -- --input <файл.csv> --persist-to <каталог D1> --apply
 
-plan   проверяет CSV, печатает план и пишет файл плана, не изменяя базу.
-apply  применяет тот же план к той же локальной D1 после явной команды.
+Без --apply команда только проверяет CSV и показывает результат.
+С --apply добавляются новые карточки; уже загруженные строки пропускаются.
 
 Коды завершения:
   0 — успех;
-  2 — ошибка аргументов или структуры входа;
-  3 — несовпадение плана, контрольной суммы входа или выбранной базы;
-  4 — применение завершено, но остались блокирующие строки.
-
-Артефакты и состояние D1 держите в игнорируемом каталоге imports/ или вне репозитория.
-Для строк без даты решение о создании вносится в план: "decisions": { "<строка>": "create" }.
-Для актуализации карточки добавьте в план updates: [{ "line": <строка>, "athleteId": "...", "expectedVersion": 1 }].`);
+  1 — непредвиденная ошибка;
+  2 — ошибка аргументов или структуры CSV;
+  3 — локальная D1 недоступна или не содержит таблицу athletes;
+  4 — импорт выполнен, но есть строки с ошибками.`);
 }
 
-async function readTextFile(path: string, role: string): Promise<string> {
+async function readInput(path: string): Promise<string> {
   try {
     return await readFile(resolve(path), 'utf8');
   } catch (error) {
-    throw new CliError(`не удалось прочитать ${role} «${path}»: ${describe(error)}`, EXIT_USAGE);
-  }
-}
-
-async function writeJson(path: string, value: unknown): Promise<void> {
-  const target = resolve(path);
-  await mkdir(dirname(target), { recursive: true });
-  await writeFile(target, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-}
-
-function readTarget(persistTo: string): ImportTarget {
-  const persistPath = resolve(persistTo);
-  let database = 'DB';
-  try {
-    const config = unstable_readConfig({ config: CONFIG_PATH }, { hideWarnings: true });
-    const entry = config.d1_databases?.[0];
-    if (entry !== undefined && typeof entry.database_name === 'string') {
-      database = entry.database_name;
-    }
-  } catch (error) {
-    throw new CliError(
-      `не удалось прочитать ${CONFIG_PATH}: ${describe(error)}`,
-      EXIT_STATE,
-    );
-  }
-  return { database, persistTo: persistPath };
-}
-
-function isMissingTableError(error: unknown): boolean {
-  const message = describe(error);
-  return message.includes('no such table') || message.includes('does not exist');
-}
-
-/** Локальная D1 через Wrangler; удалённые привязки отключены. */
-async function withStore<T>(
-  target: ImportTarget,
-  action: (store: ImportStore) => Promise<T>,
-): Promise<T> {
-  let proxy;
-  try {
-    // Wrangler хранит локальное состояние в подкаталоге v3: это то же место,
-    // которое использует wrangler d1 migrations apply --local --persist-to <путь>.
-    proxy = await getPlatformProxy({
-      configPath: CONFIG_PATH,
-      persist: { path: join(target.persistTo, 'v3') },
-      remoteBindings: false,
-    });
-  } catch (error) {
-    throw new CliError(
-      `не удалось открыть локальную D1 «${target.persistTo}»: ${describe(error)}`,
-      EXIT_STATE,
-    );
-  }
-  try {
-    const store = createD1ImportStore(proxy.env.DB);
-    return await action(store);
-  } catch (error) {
-    if (isMissingTableError(error)) {
-      throw new CliError(
-        `в локальной базе «${target.persistTo}» нет таблицы athletes; примените миграции: npx wrangler d1 migrations apply DB --local --persist-to ${target.persistTo}`,
-        EXIT_STATE,
-      );
-    }
-    throw error;
-  } finally {
-    await proxy.dispose();
+    throw new CliError(`не удалось прочитать «${path}»: ${describe(error)}`, EXIT_USAGE);
   }
 }
 
@@ -154,90 +71,44 @@ function describeCsvError(error: CsvError): string {
   }
 }
 
-function describeFailure(error: ApplyFailure): string {
-  switch (error) {
-    case 'plan_invalid':
-      return 'файл плана повреждён или имеет неподдерживаемый формат';
-    case 'input_mismatch':
-      return 'контрольная сумма --input не совпадает с планом; пересоберите план';
-    case 'target_mismatch':
-      return 'выбранная локальная база не совпадает с базой плана; укажите тот же --persist-to';
-  }
+function isMissingTableError(error: unknown): boolean {
+  const message = describe(error);
+  return message.includes('no such table') || message.includes('does not exist');
 }
 
-async function writeOptionalReport(path: string | undefined, report: ImportReport): Promise<void> {
-  if (path !== undefined) {
-    await writeJson(path, report);
-  }
-}
-
-async function runPlan(options: {
-  inputPath: string;
-  planPath: string;
-  persistTo: string;
-  reportPath: string | undefined;
-}): Promise<number> {
-  const csvText = await readTextFile(options.inputPath, 'входной файл');
-  const inputSha256 = await sha256Hex(csvText);
-  const target = readTarget(options.persistTo);
-
-  const outcome = await withStore(target, async (store) => {
-    const cards = await store.listCards();
-    return buildImportPlan({
-      csvText,
-      cards,
-      inputName: basename(resolve(options.inputPath)),
-      inputSha256,
-      target,
-      now: new Date().toISOString(),
-    });
-  });
-  if (!outcome.ok) {
-    throw new CliError(describeCsvError(outcome.error), EXIT_USAGE);
-  }
-
-  await writeJson(options.planPath, outcome.plan);
-  const report = buildPlanReport(outcome.plan);
-  console.log(formatReport(report));
-  await writeOptionalReport(options.reportPath, report);
-  return EXIT_OK;
-}
-
-async function runApply(options: {
-  inputPath: string;
-  planPath: string;
-  persistTo: string;
-  reportPath: string | undefined;
-}): Promise<number> {
-  const csvText = await readTextFile(options.inputPath, 'входной файл');
-  const inputSha256 = await sha256Hex(csvText);
-  const target = readTarget(options.persistTo);
-  const planText = await readTextFile(options.planPath, 'файл плана');
-
-  let plan: unknown;
+async function withDatabase<T>(
+  persistTo: string,
+  action: (db: D1Database) => Promise<T>,
+): Promise<T> {
+  const persistPath = resolve(persistTo);
+  let proxy;
   try {
-    plan = JSON.parse(planText);
+    // Wrangler хранит локальное состояние в подкаталоге v3: это то же место,
+    // которое использует wrangler d1 migrations apply --local --persist-to <путь>.
+    proxy = await getPlatformProxy({
+      configPath: CONFIG_PATH,
+      persist: { path: join(persistPath, 'v3') },
+      remoteBindings: false,
+    });
   } catch (error) {
-    throw new CliError(`файл плана не является корректным JSON: ${describe(error)}`, EXIT_STATE);
+    throw new CliError(
+      `не удалось открыть локальную D1 «${persistPath}»: ${describe(error)}`,
+      EXIT_STATE,
+    );
   }
-
-  const outcome = await withStore(target, async (store) =>
-    applyImportPlan(store, {
-      plan,
-      csvText,
-      inputSha256,
-      target,
-      now: new Date().toISOString(),
-    }),
-  );
-  if (!outcome.ok) {
-    throw new CliError(describeFailure(outcome.error), EXIT_STATE);
+  try {
+    return await action(proxy.env.DB);
+  } catch (error) {
+    if (isMissingTableError(error)) {
+      throw new CliError(
+        `в локальной базе «${persistPath}» нет таблицы athletes; примените миграции: npx wrangler d1 migrations apply DB --local --persist-to ${persistPath}`,
+        EXIT_STATE,
+      );
+    }
+    throw error;
+  } finally {
+    await proxy.dispose();
   }
-
-  const report = buildApplyReport(outcome.plan, outcome.rows);
-  console.log(formatReport(report));
-  await writeOptionalReport(options.reportPath, report);
-  return report.blocked ? EXIT_BLOCKED : EXIT_OK;
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -245,12 +116,11 @@ async function main(argv: string[]): Promise<number> {
   try {
     parsed = parseArgs({
       args: argv,
-      allowPositionals: true,
+      allowPositionals: false,
       options: {
         input: { type: 'string' },
-        plan: { type: 'string' },
         'persist-to': { type: 'string' },
-        report: { type: 'string' },
+        apply: { type: 'boolean' },
         help: { type: 'boolean' },
       },
     });
@@ -260,35 +130,38 @@ async function main(argv: string[]): Promise<number> {
     return EXIT_USAGE;
   }
 
-  const command = parsed.positionals[0];
   if (parsed.values.help === true) {
     printUsage();
     return EXIT_OK;
   }
-  if (command !== 'plan' && command !== 'apply') {
-    console.error('укажите команду plan или apply');
-    printUsage();
-    return EXIT_USAGE;
-  }
 
   const inputPath = parsed.values.input;
-  const planPath = parsed.values.plan;
   const persistTo = parsed.values['persist-to'];
-  if (typeof inputPath !== 'string' || typeof planPath !== 'string' || typeof persistTo !== 'string') {
-    console.error('обязательны --input, --plan и --persist-to');
+  if (typeof inputPath !== 'string' || typeof persistTo !== 'string') {
+    console.error('обязательны --input и --persist-to');
     printUsage();
     return EXIT_USAGE;
   }
 
-  const options = {
-    inputPath,
-    planPath,
-    persistTo,
-    reportPath: typeof parsed.values.report === 'string' ? parsed.values.report : undefined,
-  };
+  const apply = parsed.values.apply === true;
 
   try {
-    return command === 'plan' ? await runPlan(options) : await runApply(options);
+    const csvText = await readInput(inputPath);
+    const outcome = await withDatabase(persistTo, async (db) =>
+      runImport({ csvText, db, apply }),
+    );
+    if (!outcome.ok) {
+      throw new CliError(describeCsvError(outcome.error), EXIT_USAGE);
+    }
+
+    const report = buildReport(apply, outcome.rows);
+    console.log(
+      formatReport(report, {
+        inputName: basename(resolve(inputPath)),
+        persistTo: resolve(persistTo),
+      }),
+    );
+    return report.hasErrors ? EXIT_ROW_ERRORS : EXIT_OK;
   } catch (error) {
     if (error instanceof CliError) {
       console.error(`ошибка: ${error.message}`);
