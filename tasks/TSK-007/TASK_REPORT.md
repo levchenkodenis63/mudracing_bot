@@ -50,8 +50,8 @@
 | Типы | `npm run typecheck` | успешно, ошибок нет |
 | Тесты | `npm test` | 15 файлов, **207 тестов**, все проходят (14 файлов и 185 тестов до задачи + 22 новых) |
 | Сборка Worker | `npx wrangler deploy --dry-run --outdir "$(mktemp -d)"` | успешно: 95.71 KiB / gzip 20.77 KiB, bindings `DB` и `APP_TIMEZONE` |
-| Пробелы в diff | `git diff --check main...HEAD` | выполняется после коммита, результат ниже |
-| Список путей | `git diff --name-only main...HEAD` | выполняется после коммита, результат ниже |
+| Пробелы в diff | `git diff --check main...HEAD` | замечаний нет, код выхода 0 |
+| Список путей | `git diff --name-only main...HEAD` | только Allowed paths и документы Lead (перечень в конце отчёта) |
 
 Пробный прогон новых тестов отдельно: `npx vitest run tests/admin-access.spec.ts` — 22 теста, все проходят.
 
@@ -77,7 +77,16 @@
 ## Проверенный SHA и PR
 
 - База: `main` `200d2df` (совпадает с `origin/main`), коммит постановки Lead — `319c657`.
-- HEAD с реализацией: см. коммит `TSK-007: доступ и подписка командами администратора` в этой ветке.
-- PR: ссылка добавлена отдельным коммитом после создания PR.
+- HEAD с реализацией и тестами, на котором выполнены все проверки — `90811ba8c0a391645b59c8e99c4a834248268fff`.
+- PR — https://github.com/levchenkodenis63/mudracing_bot/pull/5 (один PR в `main`, включает коммит Lead).
+- Ссылка на PR добавлена отдельным коммитом поверх проверенного HEAD; код и тесты с тех пор не менялись.
+
+Результаты проверок на проверенном HEAD `90811ba`:
+
+- `npm run typecheck` — успешно, ошибок нет.
+- `npm test` — 15 файлов, 207 тестов, все проходят.
+- `npx wrangler deploy --dry-run --outdir "$(mktemp -d)"` — успешно (95.71 KiB / gzip 20.77 KiB).
+- `git diff --check main...HEAD` — замечаний нет (код выхода 0).
+- `git diff --name-only main...HEAD` — `.dev.vars.example`, `README.md`, `src/bot/admins.ts`, `src/bot/log.ts`, `src/bot/types.ts`, `src/bot/ui.ts`, `src/bot/webhook.ts`, `src/db/updates.ts`, `src/db/users.ts`, `tests/admin-access.spec.ts`, `tests/env.d.ts`, `vitest.config.ts`, `tasks/TSK-007/TASK_REPORT.md` — все в Allowed paths; `ARCHITECTURE.md`, `BACKLOG.md`, `DEPLOYMENT.md`, `PRODUCT.md`, `tasks/TSK-007/TASK.md` пришли из коммита Lead `319c657`.
 
 **Статус** — `IN_REVIEW`.
