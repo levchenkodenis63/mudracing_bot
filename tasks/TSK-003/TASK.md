@@ -1,6 +1,6 @@
 # TSK-003. Локальный импорт и повторная загрузка реестра
 
-**Статус** — `REWORK` в [PR #3](https://github.com/levchenkodenis63/mudracing_bot/pull/3). После Primary Review scope сокращён до добавления новых карточек и пропуска дублей. Утверждённый образец — `imports/tsk-003-test.xlsx`.
+**Статус** — `DONE` после приёмки PO 10 декабря 2026 года и merge [PR #3](https://github.com/levchenkodenis63/mudracing_bot/pull/3). После Primary Review scope сокращён до добавления новых карточек и пропуска дублей. Утверждённый образец — `imports/tsk-003-test.xlsx`.
 
 ## Цель
 
