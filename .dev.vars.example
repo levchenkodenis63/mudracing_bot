@@ -1,0 +1,8 @@
+# Шаблон локального окружения. Скопируйте в .dev.vars и замените заглушки.
+# .dev.vars игнорируется Git. Реальные токены и ID в репозиторий не попадают.
+
+# Синтетический токен локального бота вида <bot_id>:<secret>, например 123456:synthetic-local-token-not-real
+TELEGRAM_BOT_TOKEN="000000:synthetic-local-token"
+
+# Независимое случайное значение из алфавита A-Z a-z 0-9 _ - (1..256 символов)
+TELEGRAM_WEBHOOK_SECRET="synthetic_local_webhook_secret"

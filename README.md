@@ -26,14 +26,35 @@ TypeScript, Cloudflare Workers, D1, Cron Triggers, Telegram Bot API через w
 
 ## Локальный запуск и проверки
 
-Команды ниже — целевой интерфейс после [TSK-001](BACKLOG.md). Версии Node.js, Wrangler и Vitest фиксирует эта задача в конфигурации и lock-файле.
+Проверено в TSK-001: Node.js 24.22.2, npm 11.21.0, Wrangler 4.172.1, Vitest 4.1.12, TypeScript 5.9.3, `@cloudflare/vitest-plugin` 1.11.1. Минимальная версия Node.js — 22.12.0. Точные версии зависимостей фиксирует `package-lock.json`.
 
 ```sh
+cp .dev.vars.example .dev.vars   # заменить заглушки, файл игнорируется Git
 npm ci
-npx wrangler d1 migrations apply DB --local
-npm run dev
+npm run db:migrate:local
+npm run dev                      # http://localhost:8787
 npm run typecheck
 npm test
+```
+
+Маршрут Worker — `POST /telegram/webhook`. Секрет передаётся заголовком `X-Telegram-Bot-Api-Secret-Token` и сверяется до чтения тела. Локальная проверка отклонения:
+
+```sh
+curl -i -X POST http://localhost:8787/telegram/webhook \
+  -H 'content-type: application/json' \
+  -H 'X-Telegram-Bot-Api-Secret-Token: wrong_secret' \
+  -d '{"update_id":1}'
+```
+
+Синтетический сотрудник добавляется и отключается в локальной D1 параметризованными запросами:
+
+```sh
+npx wrangler d1 execute DB --local --command \
+  "INSERT INTO bot_users (user_id, is_active, is_subscribed, created_at, updated_at)
+   VALUES ('7000000001', 1, 0, '2026-12-10T00:00:00.000Z', '2026-12-10T00:00:00.000Z')
+   ON CONFLICT(user_id) DO UPDATE SET is_active = 1"
+npx wrangler d1 execute DB --local --command \
+  "UPDATE bot_users SET is_active = 0 WHERE user_id = '7000000001'"
 ```
 
 Для локального запуска используются локальная D1, синтетические записи, фиктивные значения в игнорируемом `.dev.vars` и подмена Telegram API в тестах. Проверку с настоящим Telegram выполняют отдельным тестовым ботом по [DEPLOYMENT.md](DEPLOYMENT.md).
