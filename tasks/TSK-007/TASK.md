@@ -1,6 +1,6 @@
 # TSK-007. Управление доступом и подпиской в боте
 
-**Статус** — `READY`. Постановка Lead от 11 декабря 2026 года. Developer — Claude Sonnet 5.5 High по решению PO.
+**Статус** — `PO_ACCEPTANCE`: ревью `APPROVED` на `f37697a`, см. [REVIEW.md](REVIEW.md). Постановка Lead от 11 декабря 2026 года. Developer — Claude Sonnet 5.5 High по решению PO.
 
 ## Цель
 
