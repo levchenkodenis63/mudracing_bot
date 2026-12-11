@@ -6,9 +6,15 @@
 
 export type TelegramErrorCode = 'timeout' | 'network' | 'http_error' | 'api_error';
 
+/**
+ * `http_error` сообщает HTTP-статус: по нему TSK-005 отличает явный отказ 4xx и 429
+ * (повтор допустим) от 403 (бот заблокирован, повтора нет) и от 5xx (исход неизвестен).
+ * Логика `timeout`, `network` и `api_error` не меняется.
+ */
 export type TelegramResult =
   | { ok: true }
-  | { ok: false; code: TelegramErrorCode };
+  | { ok: false; code: 'http_error'; status: number }
+  | { ok: false; code: 'timeout' | 'network' | 'api_error' };
 
 export interface InlineButton {
   text: string;
@@ -69,7 +75,7 @@ export function createTelegramClient(options: TelegramClientOptions): TelegramCl
         signal: controller.signal,
       });
       if (!response.ok) {
-        return { ok: false, code: 'http_error' };
+        return { ok: false, code: 'http_error', status: response.status };
       }
       let body: unknown;
       try {

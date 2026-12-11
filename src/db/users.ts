@@ -140,3 +140,39 @@ export async function setSubscription(
     .run();
   return (result.meta?.changes ?? 0) === 1;
 }
+
+/**
+ * Получатели рассылки: активные сотрудники с подпиской и привязанным личным чатом.
+ * Порядок детерминированный, чтобы тик с ограниченным бюджетом обходил всех по очереди.
+ */
+export const MAX_NOTIFICATION_RECIPIENTS = 500;
+
+export const LIST_NOTIFICATION_RECIPIENTS_SQL = `
+SELECT user_id, private_chat_id
+  FROM bot_users
+ WHERE is_active = 1
+   AND is_subscribed = 1
+   AND private_chat_id IS NOT NULL
+ ORDER BY length(user_id), user_id
+ LIMIT ?
+`;
+
+export interface NotificationRecipient {
+  userId: string;
+  chatId: string;
+}
+
+/** Чат берётся из привязанного личного чата; выборка уже исключает NULL. */
+export async function listNotificationRecipients(
+  db: D1Database,
+  limit: number = MAX_NOTIFICATION_RECIPIENTS,
+): Promise<NotificationRecipient[]> {
+  const result = await db
+    .prepare(LIST_NOTIFICATION_RECIPIENTS_SQL)
+    .bind(limit)
+    .all<{ user_id: string; private_chat_id: string }>();
+  return (result.results ?? []).map((row) => ({
+    userId: row.user_id,
+    chatId: row.private_chat_id,
+  }));
+}

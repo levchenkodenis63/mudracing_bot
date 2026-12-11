@@ -150,3 +150,29 @@ export async function claimSession(
 export async function deleteSession(db: D1Database, userId: string): Promise<void> {
   await db.prepare('DELETE FROM bot_sessions WHERE user_id = ?').bind(userId).run();
 }
+
+/**
+ * Ограниченная очистка просроченных сессий: не более `limit` самых старых записей.
+ * Просроченная сессия уже не исполняется, поэтому удаление не меняет поведение диалога.
+ */
+export const SWEEP_EXPIRED_SESSIONS_SQL = `
+DELETE FROM bot_sessions
+ WHERE user_id IN (
+   SELECT user_id
+     FROM bot_sessions
+    WHERE expires_at <= ?
+    ORDER BY expires_at
+    LIMIT ?
+ )
+`;
+
+export async function sweepExpiredSessions(
+  db: D1Database,
+  input: { now: string; limit: number },
+): Promise<number> {
+  const result = await db
+    .prepare(SWEEP_EXPIRED_SESSIONS_SQL)
+    .bind(input.now, input.limit)
+    .run();
+  return result.meta?.changes ?? 0;
+}
