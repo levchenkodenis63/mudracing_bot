@@ -177,3 +177,74 @@ export function statsText(stats: {
     `Без даты рождения: ${stats.withoutBirthDate}`,
   ].join('\n');
 }
+
+/**
+ * Тексты автоматических уведомлений TSK-005 (BOT_SPEC.md, «Уведомления и ошибки»).
+ * Кнопки несут только префикс действия и внутренний ID спортсмена.
+ */
+
+/** Предел строк сводки и кнопок в одном сообщении. */
+export const NOTIFY_SUMMARY_LIMIT = 30;
+
+export const NOTIFY_SUMMARY_TITLE = 'Напоминания о днях рождения:';
+export const NOTIFY_ADD_PHOTO_BUTTON_TEXT = 'Добавить фотографию';
+export const NOTIFY_SUMMARY_MORE_HINT = 'Меню → Без фотографий';
+
+/** Фамилия, имя и отчество входят в подпись; номер различает тёзок. */
+export function notifyAthleteLabel(athlete: Athlete): string {
+  return `${displayName(athlete)}, ${shortId(athlete.id)}`;
+}
+
+/** Относительный срок: «завтра» для одного дня, иначе «через N дн.». */
+export function notifyDaysPhrase(daysFromToday: number): string {
+  return daysFromToday === 1 ? 'завтра' : `через ${daysFromToday} дн.`;
+}
+
+/**
+ * Строка сводки: дата, относительный срок, спортсмен и причина напоминания.
+ * Формат повторяет BOT_SPEC.md для напоминаний за 3 и за 1 день.
+ */
+export function notifySummaryLine(athlete: Athlete, daysFromToday: number): string {
+  const reason =
+    daysFromToday === 1 ? 'Фотография пока не добавлена' : 'Фотография отсутствует';
+  return `${formatBirthDate(athlete)} — ${notifyDaysPhrase(daysFromToday)}: ${notifyAthleteLabel(athlete)}. ${reason}`;
+}
+
+/**
+ * Одна сводка на получателя в местный день.
+ * Если спортсменов больше предела, остаток не перечисляется, а указывается путём в меню.
+ */
+export function notifySummaryText(
+  entries: readonly { athlete: Athlete; daysFromToday: number }[],
+  limit: number = NOTIFY_SUMMARY_LIMIT,
+): string {
+  const shown = entries.slice(0, limit);
+  const lines = shown.map((entry) => notifySummaryLine(entry.athlete, entry.daysFromToday));
+  const rest = entries.length - shown.length;
+  const tail = rest > 0 ? [`Ещё ${rest}. ${NOTIFY_SUMMARY_MORE_HINT}`] : [];
+  return [NOTIFY_SUMMARY_TITLE, ...lines, ...tail].join('\n');
+}
+
+/** Кнопки «Добавить фотографию» по спортсменам сводки, не больше предела. */
+export function notifySummaryKeyboard(
+  athletes: readonly Athlete[],
+  limit: number = NOTIFY_SUMMARY_LIMIT,
+): InlineKeyboard {
+  return athletes
+    .slice(0, limit)
+    .map((athlete) => [{ text: NOTIFY_ADD_PHOTO_BUTTON_TEXT, data: `ph:${athlete.id}` }]);
+}
+
+/** Подпись к фото в день рождения. */
+export function birthdayCaption(athlete: Athlete): string {
+  return `Сегодня день рождения. ${notifyAthleteLabel(athlete)}`;
+}
+
+/** Текст в день рождения, когда фото нет или Telegram его не принял. */
+export function birthdayText(athlete: Athlete): string {
+  return `${birthdayCaption(athlete)}. Пришлите фотографию для поздравления`;
+}
+
+export function birthdayKeyboard(athlete: Athlete): InlineKeyboard {
+  return [[{ text: NOTIFY_ADD_PHOTO_BUTTON_TEXT, data: `ph:${athlete.id}` }]];
+}

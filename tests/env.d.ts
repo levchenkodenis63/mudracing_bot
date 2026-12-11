@@ -12,6 +12,13 @@ declare namespace Cloudflare {
     TELEGRAM_WEBHOOK_SECRET: string;
     APP_TIMEZONE: string;
     ADMIN_USER_IDS: string;
+    NOTIFICATIONS_PAUSED?: string;
     TEST_MIGRATIONS: import('@cloudflare/vitest-plugin').D1Migration[];
   }
+}
+
+/** Содержимое файла конфигурации в тесте: проверка триггера cron из TSK-005. */
+declare module '*?raw' {
+  const content: string;
+  export default content;
 }

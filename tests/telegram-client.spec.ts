@@ -30,12 +30,26 @@ describe('Минимальный клиент Telegram', () => {
     expect(calls[0]?.body).toEqual({ chat_id: '7000800001', text: 'тест' });
   });
 
-  it('отклоняет ответ с ошибкой HTTP', async () => {
+  // TSK-005: `http_error` сообщает HTTP-статус, чтобы рассылка отличала 400, 403, 429 и 5xx.
+  it('отклоняет ответ с ошибкой HTTP и сообщает статус', async () => {
     const fetchImpl = (async () => new Response('{}', { status: 500 })) as unknown as typeof fetch;
     expect(await client(fetchImpl).sendMessage({ chatId: '1', text: 'т' })).toEqual({
       ok: false,
       code: 'http_error',
+      status: 500,
     });
+  });
+
+  it('сообщает статусы 400, 403 и 429 без тела ответа', async () => {
+    for (const status of [400, 403, 429]) {
+      const fetchImpl = (async () =>
+        new Response('{}', { status })) as unknown as typeof fetch;
+      expect(await client(fetchImpl).sendPhoto({ chatId: '1', photo: 'f' })).toEqual({
+        ok: false,
+        code: 'http_error',
+        status,
+      });
+    }
   });
 
   it('отклоняет ответ без поля ok', async () => {

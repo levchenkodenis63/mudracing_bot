@@ -6,6 +6,8 @@ export interface Env {
   APP_TIMEZONE?: string;
   /** Telegram ID администраторов через запятую; значение не хранится в Git. */
   ADMIN_USER_IDS?: string;
+  /** `"true"` полностью отключает рассылку: тик выходит до обращения к D1 и Telegram. */
+  NOTIFICATIONS_PAUSED?: string;
 }
 
 export interface BotUserRow {
